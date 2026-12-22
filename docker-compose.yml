@@ -21,8 +21,15 @@ services:
       PORT: 3001
       DATABASE_URL: postgres://laco:${POSTGRES_PASSWORD:-laco_dev}@db:5432/laco
       DOCUMENTS_DIR: /data/documents
+      SUPABASE_URL: "${SUPABASE_URL:-}"
+      SUPABASE_PUBLISHABLE_KEY: "${SUPABASE_PUBLISHABLE_KEY:-}"
+      SUPABASE_SECRET_KEY: "${SUPABASE_SECRET_KEY:-}"
+      AUTH_ALLOWED_EMAILS: "${AUTH_ALLOWED_EMAILS:-}"
+      CORS_ORIGINS: "${CORS_ORIGINS:-http://localhost:5173,http://127.0.0.1:5173}"
+      STORAGE_DRIVER: "${STORAGE_DRIVER:-local}"
+      SUPABASE_STORAGE_BUCKET: "${SUPABASE_STORAGE_BUCKET:-wedding-documents}"
     ports:
-      - "3001:3001"
+      - "127.0.0.1:3001:3001"
     volumes:
       - documents_data:/data
     depends_on:
@@ -32,8 +39,12 @@ services:
   web:
     build: .
     restart: unless-stopped
+    environment:
+      VITE_API_URL: "${VITE_API_URL:-}"
+      VITE_SUPABASE_URL: "${SUPABASE_URL:-}"
+      VITE_SUPABASE_PUBLISHABLE_KEY: "${SUPABASE_PUBLISHABLE_KEY:-}"
     ports:
-      - "5173:5173"
+      - "127.0.0.1:5173:5173"
     volumes:
       - .:/app
       - /app/node_modules

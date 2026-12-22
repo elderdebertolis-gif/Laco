@@ -1,11 +1,14 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import { CalendarDays, Check, CheckCheck, ChevronRight, CircleHelp, ClipboardList, Heart, LayoutDashboard, ListChecks, Menu, Plus, Search, Users, Wallet, Armchair, Store, X, Trash2, Utensils, CalendarClock, CircleDollarSign, Download, Printer, Clock3, FileText, GitBranch, UserRound, CreditCard } from 'lucide-react';
+import { CalendarDays, Check, CheckCheck, ChevronRight, CircleHelp, ClipboardList, Heart, LayoutDashboard, ListChecks, LogOut, Menu, Plus, Search, Users, Wallet, Armchair, Store, X, Trash2, Utensils, CalendarClock, CircleDollarSign, Download, Printer, Clock3, FileText, GitBranch, UserRound, CreditCard } from 'lucide-react';
 import './app.css';
 import './agenda.css';
 import './finance.css';
 import './planning.css';
 import './readability.css';
+import './auth.css';
+import { AuthGate } from './auth.jsx';
+import { api } from './api.js';
 import { DecisionsPage, DocumentsPage, PaymentsPanel, RsvpPage, TimelinePage } from './planning.jsx';
 
 const money = value => Number(value || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL', maximumFractionDigits: 0 });
@@ -30,13 +33,7 @@ const phaseDateLabel = (phase,eventDate) => {
   const prefix=phase==='Depois do casamento'?'Depois de ':'Antes de ';
   return `${prefix}${date.toLocaleDateString('pt-BR',{month:'long',year:'numeric',timeZone:'UTC'})}`;
 };
-const api = async (path, options={}) => {
-  const response = await fetch(`/api${path}`, { headers:{'Content-Type':'application/json'}, ...options });
-  if (!response.ok) { let reason='Falha ao acessar o servidor.'; try { reason=(await response.json()).error || reason; } catch {} throw new Error(reason); }
-  return response.status===204 ? null : response.json();
-};
-
-function App(){
+function App({onSignOut}){
   const [data,setData]=useState(null),[view,setView]=useState('dashboard'),[modal,setModal]=useState(null),[toast,setToast]=useState(''),[error,setError]=useState(''),[busy,setBusy]=useState(false),[mobileMenu,setMobileMenu]=useState(false),[providerTask,setProviderTask]=useState(null),[providerPickerTask,setProviderPickerTask]=useState(null),[editingRecord,setEditingRecord]=useState(null);
   const [taskSearch,setTaskSearch]=useState(''),[taskFilter,setTaskFilter]=useState('all'),[taskPhaseFilter,setTaskPhaseFilter]=useState('all'),[taskCategoryFilter,setTaskCategoryFilter]=useState('all'),[guestSearch,setGuestSearch]=useState(''),[guestFilter,setGuestFilter]=useState('all');
   const [settingsEdit,setSettingsEdit]=useState(null);
@@ -104,7 +101,7 @@ function App(){
       <div className="profile"><div className="avatar"><Heart size={15}/></div><div><strong>Seu casamento</strong><small>Planejamento</small></div></div>
     </aside>
     <main>
-      <header className="topbar"><button className="menu-btn" onClick={()=>setMobileMenu(!mobileMenu)} aria-label="Abrir menu"><Menu/></button><div className="event-chip"><Heart size={17}/><div><small>DATA DO CASAMENTO</small><strong>{weddingDate?weddingDate.toLocaleDateString('pt-BR',{day:'numeric',month:'long',year:'numeric'}):'Defina a data'}</strong></div><button onClick={()=>setSettingsEdit('date')}>Editar</button></div><div className="top-actions"><button aria-label="Ajuda"><CircleHelp size={18}/><span>Ajuda</span></button></div></header>
+      <header className="topbar"><button className="menu-btn" onClick={()=>setMobileMenu(!mobileMenu)} aria-label="Abrir menu"><Menu/></button><div className="event-chip"><Heart size={17}/><div><small>DATA DO CASAMENTO</small><strong>{weddingDate?weddingDate.toLocaleDateString('pt-BR',{day:'numeric',month:'long',year:'numeric'}):'Defina a data'}</strong></div><button onClick={()=>setSettingsEdit('date')}>Editar</button></div><div className="top-actions"><button aria-label="Ajuda"><CircleHelp size={18}/><span>Ajuda</span></button><button onClick={onSignOut} aria-label="Sair da conta" title="Sair da conta"><LogOut size={18}/><span>Sair</span></button></div></header>
       {error&&<div className="error-banner"><span>{error}</span><button onClick={refresh}>Tentar novamente</button><button aria-label="Fechar aviso" onClick={()=>setError('')}><X size={16}/></button></div>}
       <div className="content">
         {view==='dashboard'&&<>
@@ -205,4 +202,4 @@ function Modal({type,settings={},vendors=[],expenses=[],initialValues={},close,s
 }
 
 const rsvpMatch=window.location.pathname.match(/^\/rsvp\/([^/]+)\/?$/);
-createRoot(document.getElementById('root')).render(rsvpMatch?<RsvpPage token={decodeURIComponent(rsvpMatch[1])}/>:<App/>);
+createRoot(document.getElementById('root')).render(rsvpMatch?<RsvpPage token={decodeURIComponent(rsvpMatch[1])}/>:<AuthGate><App/></AuthGate>);

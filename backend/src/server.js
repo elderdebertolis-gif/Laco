@@ -1,5 +1,8 @@
 import express from 'express';
 import pg from 'pg';
+import { createClient } from '@supabase/supabase-js';
+import helmet from 'helmet';
+import { rateLimit } from 'express-rate-limit';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { mkdir, unlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
@@ -8,8 +11,63 @@ import { CHECKLIST_VERSION, DEFAULT_WEDDING_TASKS, checklistDueDate } from './we
 const { Pool } = pg;
 const pool = new Pool({ connectionString: process.env.DATABASE_URL });
 const app = express();
+const supabaseUrl = String(process.env.SUPABASE_URL || '').replace(/\/+$/, '');
+const supabasePublishableKey = process.env.SUPABASE_PUBLISHABLE_KEY || '';
+const supabaseSecretKey = process.env.SUPABASE_SECRET_KEY || '';
+const authClient = supabaseUrl && supabasePublishableKey
+  ? createClient(supabaseUrl, supabasePublishableKey, { auth: { autoRefreshToken: false, persistSession: false, detectSessionInUrl: false } })
+  : null;
+const storageClient = supabaseUrl && supabaseSecretKey
+  ? createClient(supabaseUrl, supabaseSecretKey, { auth: { autoRefreshToken: false, persistSession: false, detectSessionInUrl: false } })
+  : null;
+const storageDriver = process.env.STORAGE_DRIVER || 'local';
+const storageBucket = process.env.SUPABASE_STORAGE_BUCKET || 'wedding-documents';
+const allowedEmails = new Set(String(process.env.AUTH_ALLOWED_EMAILS || '').split(',').map(value => value.trim().toLowerCase()).filter(Boolean));
+const allowedOrigins = new Set(String(process.env.CORS_ORIGINS || 'http://localhost:5173,http://127.0.0.1:5173').split(',').map(value => value.trim()).filter(Boolean));
+app.set('trust proxy', Number(process.env.TRUST_PROXY || 0));
+app.use(helmet());
+app.use((req,res,next)=>{
+  const origin=req.get('origin');
+  if(origin&&!allowedOrigins.has(origin))return res.status(403).json({error:'Origem não autorizada.'});
+  if(origin){
+    res.setHeader('Access-Control-Allow-Origin',origin);
+    res.setHeader('Access-Control-Allow-Headers','Authorization, Content-Type');
+    res.setHeader('Access-Control-Allow-Methods','GET, POST, PATCH, DELETE, OPTIONS');
+    res.setHeader('Vary','Origin');
+  }
+  if(req.method==='OPTIONS')return res.sendStatus(204);
+  next();
+});
 app.use(express.json({ limit: '1mb' }));
 const documentsDir = process.env.DOCUMENTS_DIR || '/data/documents';
+const apiLimiter=rateLimit({windowMs:15*60*1000,limit:600,standardHeaders:'draft-8',legacyHeaders:false,message:{error:'Muitas solicitações. Tente novamente em alguns minutos.'}});
+const rsvpLimiter=rateLimit({windowMs:15*60*1000,limit:30,standardHeaders:'draft-8',legacyHeaders:false,message:{error:'Muitas tentativas. Aguarde alguns minutos e tente novamente.'}});
+
+async function requireAccess(req,res,next){
+  if(!authClient)return res.status(503).json({error:'Autenticação não configurada.'});
+  if(!allowedEmails.size)return res.status(503).json({error:'A lista de contas autorizadas não foi configurada.'});
+  const token=String(req.get('authorization')||'').match(/^Bearer\s+(.+)$/i)?.[1];
+  if(!token)return res.status(401).json({error:'Entre para acessar este espaço.'});
+  try{
+    const {data,error}=await authClient.auth.getClaims(token);
+    const claims=data?.claims;
+    if(error||!claims?.sub)return res.status(401).json({error:'Sua sessão expirou. Entre novamente.'});
+    const email=String(claims.email||'').trim().toLowerCase();
+    if(!email||!allowedEmails.has(email))return res.status(403).json({error:'Esta conta não está autorizada a acessar o espaço.'});
+    req.authUser={id:claims.sub,email};
+    next();
+  }catch{
+    res.status(401).json({error:'Não foi possível validar sua sessão.'});
+  }
+}
+
+app.use('/api',(req,res,next)=>{
+  res.setHeader('Cache-Control','no-store');
+  const publicHealth=req.method==='GET'&&req.path==='/health';
+  const publicRsvp=/^\/rsvp\/[^/]+\/?$/.test(req.path)&&['GET','PATCH'].includes(req.method);
+  if(publicHealth||publicRsvp)return next();
+  apiLimiter(req,res,()=>requireAccess(req,res,next));
+});
 
 const schema = `
 CREATE TABLE IF NOT EXISTS settings (
@@ -66,6 +124,7 @@ CREATE TABLE IF NOT EXISTS payments (
 CREATE TABLE IF NOT EXISTS documents (
   id bigserial PRIMARY KEY, title text NOT NULL, original_name text NOT NULL,
   mime_type text NOT NULL, file_size integer NOT NULL, storage_name text NOT NULL UNIQUE,
+  storage_provider text NOT NULL DEFAULT 'local',
   vendor_id bigint REFERENCES vendors(id) ON DELETE SET NULL,
   task_id bigint REFERENCES tasks(id) ON DELETE SET NULL,
   expense_id bigint REFERENCES expenses(id) ON DELETE SET NULL,
@@ -80,6 +139,14 @@ CREATE TABLE IF NOT EXISTS decisions (
 `;
 
 async function initialize() {
+  if(!['local','supabase'].includes(storageDriver))throw new Error('STORAGE_DRIVER deve ser local ou supabase.');
+  if(storageDriver==='supabase'&&(!storageClient||!storageBucket))throw new Error('Configure SUPABASE_URL, SUPABASE_SECRET_KEY e SUPABASE_STORAGE_BUCKET para usar o armazenamento privado.');
+  if(process.env.NODE_ENV==='production'){
+    if(!process.env.DATABASE_URL||!authClient||!allowedEmails.size)throw new Error('Produção exige DATABASE_URL, autenticação Supabase e AUTH_ALLOWED_EMAILS.');
+    if(storageDriver!=='supabase'||!storageClient)throw new Error('Produção exige armazenamento Supabase privado.');
+    if(!process.env.CORS_ORIGINS||[...allowedOrigins].some(origin=>!origin.startsWith('https://')))throw new Error('Produção exige CORS_ORIGINS com origens HTTPS explícitas.');
+    if(!supabaseUrl.startsWith('https://'))throw new Error('SUPABASE_URL deve usar HTTPS em produção.');
+  }
   await pool.query(schema);
   await pool.query(`ALTER TABLE settings ALTER COLUMN wedding_date DROP NOT NULL;
     ALTER TABLE settings ALTER COLUMN wedding_date DROP DEFAULT;
@@ -109,7 +176,22 @@ async function initialize() {
     ALTER TABLE vendors ADD COLUMN IF NOT EXISTS payment_notes text NOT NULL DEFAULT '';
     ALTER TABLE vendors ADD COLUMN IF NOT EXISTS installment_count integer NOT NULL DEFAULT 1;
     ALTER TABLE vendors ADD COLUMN IF NOT EXISTS first_payment_date date;
-    ALTER TABLE payments ADD COLUMN IF NOT EXISTS source text NOT NULL DEFAULT 'manual'`);
+    ALTER TABLE payments ADD COLUMN IF NOT EXISTS source text NOT NULL DEFAULT 'manual';
+    ALTER TABLE documents ADD COLUMN IF NOT EXISTS storage_provider text NOT NULL DEFAULT 'local'`);
+  for(const table of ['settings','tasks','tables_plan','guests','expenses','vendors','wedding_timeline','payments','documents','decisions'])
+    await pool.query(`ALTER TABLE ${table} ENABLE ROW LEVEL SECURITY`);
+  await pool.query(`DO $$
+    DECLARE current_role text;
+    BEGIN
+      FOREACH current_role IN ARRAY ARRAY['anon','authenticated'] LOOP
+        IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname=current_role) THEN
+          EXECUTE format('REVOKE ALL ON ALL TABLES IN SCHEMA public FROM %I',current_role);
+          EXECUTE format('REVOKE ALL ON ALL SEQUENCES IN SCHEMA public FROM %I',current_role);
+          EXECUTE format('ALTER DEFAULT PRIVILEGES IN SCHEMA public REVOKE ALL ON TABLES FROM %I',current_role);
+          EXECUTE format('ALTER DEFAULT PRIVILEGES IN SCHEMA public REVOKE ALL ON SEQUENCES FROM %I',current_role);
+        END IF;
+      END LOOP;
+    END $$`);
   const { rows: guestsWithoutRsvpToken } = await pool.query('SELECT id FROM guests WHERE rsvp_token IS NULL');
   for (const guest of guestsWithoutRsvpToken) await pool.query('UPDATE guests SET rsvp_token=$1 WHERE id=$2',[randomBytes(24).toString('hex'),guest.id]);
   await pool.query('ALTER TABLE guests ALTER COLUMN rsvp_token SET NOT NULL; CREATE UNIQUE INDEX IF NOT EXISTS guests_rsvp_token_idx ON guests(rsvp_token)');
@@ -155,6 +237,8 @@ app.get('/api/health', async (_req,res) => {
   try { await pool.query('SELECT 1'); res.json({ status: 'ok' }); }
   catch { res.status(503).json({ error: 'Banco de dados indisponível' }); }
 });
+
+app.get('/api/session',(req,res)=>res.json({email:req.authUser.email}));
 
 app.get('/api/bootstrap', async (_req,res,next) => {
   try {
@@ -290,14 +374,14 @@ app.post('/api/tasks/:id/provider', async (req,res,next) => {
   } finally { client.release(); }
 });
 
-app.get('/api/rsvp/:token',async(req,res,next)=>{
+app.get('/api/rsvp/:token',rsvpLimiter,async(req,res,next)=>{
   try{
     const {rows}=await pool.query(`SELECT g.name,g.status,g.diet,g.accessibility,g.plus_one_name AS "plusOneName",g.rsvp_deadline::text AS "rsvpDeadline",s.couple_name AS "coupleName",s.wedding_date::text AS "weddingDate" FROM guests g CROSS JOIN settings s WHERE g.rsvp_token=$1 AND s.id=1`,[req.params.token]);
     if(!rows.length)return res.status(404).json({error:'Este convite não foi encontrado.'});
     res.json(rows[0]);
   }catch(error){next(error)}
 });
-app.patch('/api/rsvp/:token',async(req,res,next)=>{
+app.patch('/api/rsvp/:token',rsvpLimiter,async(req,res,next)=>{
   const {status,diet='',accessibility='',plusOneName=''}=req.body;
   if(!['confirmed','declined'].includes(status))return res.status(400).json({error:'Escolha se poderá comparecer.'});
   try{
@@ -378,19 +462,68 @@ app.patch('/api/decisions/:id',async(req,res,next)=>{
 app.delete('/api/decisions/:id',async(req,res,next)=>{try{const result=await pool.query('DELETE FROM decisions WHERE id=$1',[req.params.id]);if(!result.rowCount)return res.status(404).json({error:'Decisão não encontrada.'});res.status(204).end()}catch(error){next(error)}});
 
 const allowedDocuments=new Map([['application/pdf','.pdf'],['image/jpeg','.jpg'],['image/png','.png'],['image/webp','.webp'],['application/vnd.openxmlformats-officedocument.wordprocessingml.document','.docx']]);
+function hasDocumentSignature(buffer,mimeType){
+  if(mimeType==='application/pdf')return buffer.subarray(0,5).toString()==='%PDF-';
+  if(mimeType==='image/jpeg')return buffer.length>=3&&buffer[0]===0xff&&buffer[1]===0xd8&&buffer[2]===0xff;
+  if(mimeType==='image/png')return buffer.subarray(0,8).equals(Buffer.from([137,80,78,71,13,10,26,10]));
+  if(mimeType==='image/webp')return buffer.subarray(0,4).toString()==='RIFF'&&buffer.subarray(8,12).toString()==='WEBP';
+  if(mimeType==='application/vnd.openxmlformats-officedocument.wordprocessingml.document')return buffer.length>=4&&buffer[0]===0x50&&buffer[1]===0x4b&&buffer[2]===0x03&&buffer[3]===0x04;
+  return false;
+}
 app.post('/api/documents',express.raw({type:[...allowedDocuments.keys()],limit:'8mb'}),async(req,res,next)=>{
   try{
     const mimeType=String(req.headers['content-type']||'').split(';')[0],extension=allowedDocuments.get(mimeType);
-    if(!extension||!Buffer.isBuffer(req.body)||req.body.length===0)return res.status(400).json({error:'Envie um PDF, imagem ou documento Word válido.'});
+    if(!extension||!Buffer.isBuffer(req.body)||req.body.length===0||!hasDocumentSignature(req.body,mimeType))return res.status(400).json({error:'O arquivo não corresponde a um PDF, imagem ou documento Word válido.'});
     const vendorId=req.query.vendorId?Number(req.query.vendorId):null,taskId=req.query.taskId?Number(req.query.taskId):null,expenseId=req.query.expenseId?Number(req.query.expenseId):null;
-    const originalName=path.basename(String(req.query.fileName||'documento')).slice(0,180),title=String(req.query.title||originalName).trim().slice(0,180),storageName=`${randomUUID()}${extension}`;
-    await mkdir(documentsDir,{recursive:true});await writeFile(path.join(documentsDir,storageName),req.body,{flag:'wx'});
-    const result=await pool.query(`INSERT INTO documents (title,original_name,mime_type,file_size,storage_name,vendor_id,task_id,expense_id) VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id,title,original_name AS "originalName",mime_type AS "mimeType",file_size AS "fileSize",vendor_id AS "vendorId",task_id AS "taskId",expense_id AS "expenseId",created_at AS "createdAt"`,[title,originalName,mimeType,req.body.length,storageName,vendorId,taskId,expenseId]);
+    const originalName=path.basename(String(req.query.fileName||'documento').replaceAll('\\','/')).slice(0,180),title=String(req.query.title||originalName).trim().slice(0,180),storageName=`${randomUUID()}${extension}`;
+    if(storageDriver==='supabase'){
+      const {error}=await storageClient.storage.from(storageBucket).upload(storageName,req.body,{contentType:mimeType,upsert:false});
+      if(error)throw error;
+    }else{
+      await mkdir(documentsDir,{recursive:true});
+      await writeFile(path.join(documentsDir,storageName),req.body,{flag:'wx'});
+    }
+    let result;
+    try{
+      result=await pool.query(`INSERT INTO documents (title,original_name,mime_type,file_size,storage_name,storage_provider,vendor_id,task_id,expense_id) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id,title,original_name AS "originalName",mime_type AS "mimeType",file_size AS "fileSize",vendor_id AS "vendorId",task_id AS "taskId",expense_id AS "expenseId",created_at AS "createdAt"`,[title,originalName,mimeType,req.body.length,storageName,storageDriver,vendorId,taskId,expenseId]);
+    }catch(error){
+      if(storageDriver==='supabase')await storageClient.storage.from(storageBucket).remove([storageName]).catch(()=>{});
+      else await unlink(path.join(documentsDir,storageName)).catch(()=>{});
+      throw error;
+    }
     res.status(201).json(result.rows[0]);
   }catch(error){next(error)}
 });
-app.get('/api/documents/:id/file',async(req,res,next)=>{try{const result=await pool.query('SELECT original_name,storage_name FROM documents WHERE id=$1',[req.params.id]);if(!result.rowCount)return res.status(404).json({error:'Documento não encontrado.'});res.download(path.join(documentsDir,result.rows[0].storage_name),result.rows[0].original_name)}catch(error){next(error)}});
-app.delete('/api/documents/:id',async(req,res,next)=>{try{const result=await pool.query('DELETE FROM documents WHERE id=$1 RETURNING storage_name',[req.params.id]);if(!result.rowCount)return res.status(404).json({error:'Documento não encontrado.'});try{await unlink(path.join(documentsDir,result.rows[0].storage_name))}catch(error){if(error.code!=='ENOENT')throw error}res.status(204).end()}catch(error){next(error)}});
+app.get('/api/documents/:id/file',async(req,res,next)=>{
+  try{
+    const result=await pool.query('SELECT original_name,mime_type,storage_name,storage_provider FROM documents WHERE id=$1',[req.params.id]);
+    if(!result.rowCount)return res.status(404).json({error:'Documento não encontrado.'});
+    const document=result.rows[0];
+    if(document.storage_provider==='supabase'){
+      if(!storageClient)return res.status(503).json({error:'O armazenamento de documentos não está configurado.'});
+      const {data,error}=await storageClient.storage.from(storageBucket).download(document.storage_name);
+      if(error)throw error;
+      res.type(document.mime_type).attachment(document.original_name).send(Buffer.from(await data.arrayBuffer()));
+      return;
+    }
+    res.download(path.join(documentsDir,document.storage_name),document.original_name);
+  }catch(error){next(error)}
+});
+app.delete('/api/documents/:id',async(req,res,next)=>{
+  try{
+    const {rows:[document]}=await pool.query('SELECT storage_name,storage_provider FROM documents WHERE id=$1',[req.params.id]);
+    if(!document)return res.status(404).json({error:'Documento não encontrado.'});
+    if(document.storage_provider==='supabase'){
+      if(!storageClient)return res.status(503).json({error:'O armazenamento de documentos não está configurado.'});
+      const {error}=await storageClient.storage.from(storageBucket).remove([document.storage_name]);
+      if(error)throw error;
+    }else{
+      try{await unlink(path.join(documentsDir,document.storage_name))}catch(error){if(error.code!=='ENOENT')throw error}
+    }
+    await pool.query('DELETE FROM documents WHERE id=$1',[req.params.id]);
+    res.status(204).end();
+  }catch(error){next(error)}
+});
 
 for (const [name, config] of Object.entries(resources)) {
   app.post(`/api/${name}`, async (req,res,next) => {
@@ -424,7 +557,8 @@ for (const [name, config] of Object.entries(resources)) {
 
 app.use((error,_req,res,_next)=>{
   console.error(error);
-  res.status(500).json({ error: 'Não foi possível concluir a operação.' });
+  const status=error.status===413?413:500;
+  res.status(status).json({ error: status===413?'O arquivo ultrapassa o limite de 8 MB.':'Não foi possível concluir a operação.' });
 });
 
 const port=Number(process.env.PORT||3001);
