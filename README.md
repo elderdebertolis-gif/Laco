@@ -13,7 +13,7 @@ Aplicação web com React + Vite, API Node.js/Express e PostgreSQL, executada co
 
 3. Abra [http://localhost:5173](http://localhost:5173). A API fica em [http://localhost:3001/api/health](http://localhost:3001/api/health).
 
-Na primeira inicialização, o banco cria as tabelas e configurações neutras. O volume `postgres_data` mantém os dados quando os contêineres são reiniciados. O app pede configuração de autenticação antes de liberar o planejamento; sem Supabase configurado, as telas privadas permanecem bloqueadas. Para parar a aplicação, use `Ctrl+C`; depois, `docker compose down`. Para apagar também o banco, use `docker compose down -v`.
+Na primeira inicialização, o banco cria as tabelas e configurações neutras. O volume `postgres_data` mantém os dados quando os contêineres são reiniciados. No Docker local, o modo de teste abre o planejamento sem Supabase; as portas ficam vinculadas a `127.0.0.1` e a API só ignora a autenticação para host local quando `NODE_ENV=development` e `LOCAL_DEV_ACCESS=true`. A imagem do backend usa `NODE_ENV=production` por padrão e exige autenticação configurada. Para parar a aplicação, use `Ctrl+C`; depois, `docker compose down`. Para apagar também o banco, use `docker compose down -v`.
 
 ## Serviços
 
@@ -21,7 +21,7 @@ Na primeira inicialização, o banco cria as tabelas e configurações neutras. 
 - `api`: API Express em `localhost:3001`.
 - `db`: PostgreSQL 17, acessível apenas pela rede interna do Compose.
 
-Para configurar o acesso local, copie `.env.example` para `.env` e preencha a URL e a chave pública do Supabase, além de `AUTH_ALLOWED_EMAILS`. A chave secreta do Supabase fica somente no backend. O arquivo `.env` não deve ser commitado.
+Para testar localmente, abra [http://localhost:5173](http://localhost:5173). Um aviso identifica o modo local. A hospedagem continua usando autenticação por e-mail; configure a URL e as chaves do Supabase e `AUTH_ALLOWED_EMAILS` nos serviços de hospedagem, sem habilitar as flags do modo local. A chave secreta do Supabase fica somente no backend. O arquivo `.env` não deve ser commitado.
 
 ## Funcionalidades
 

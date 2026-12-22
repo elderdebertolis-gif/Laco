@@ -18,6 +18,8 @@ services:
     build: ./backend
     restart: unless-stopped
     environment:
+      NODE_ENV: development
+      LOCAL_DEV_ACCESS: "true"
       PORT: 3001
       DATABASE_URL: postgres://laco:${POSTGRES_PASSWORD:-laco_dev}@db:5432/laco
       DOCUMENTS_DIR: /data/documents
@@ -40,7 +42,8 @@ services:
     build: .
     restart: unless-stopped
     environment:
-      VITE_API_URL: "${VITE_API_URL:-}"
+      VITE_LOCAL_MODE: "true"
+      VITE_API_URL: http://localhost:3001
       VITE_SUPABASE_URL: "${SUPABASE_URL:-}"
       VITE_SUPABASE_PUBLISHABLE_KEY: "${SUPABASE_PUBLISHABLE_KEY:-}"
     ports:

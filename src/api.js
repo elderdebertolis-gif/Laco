@@ -1,6 +1,7 @@
 import { createClient } from '@supabase/supabase-js';
 
 const apiOrigin = String(import.meta.env.VITE_API_URL || '').replace(/\/+$/, '');
+const localDevMode = import.meta.env.VITE_LOCAL_MODE === 'true';
 const supabaseUrl = String(import.meta.env.VITE_SUPABASE_URL || '').trim();
 const supabaseKey = String(import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY || '').trim();
 
@@ -18,6 +19,7 @@ export const supabase = supabaseUrl && supabaseKey
 export const apiUrl = path => `${apiOrigin}/api${path}`;
 
 export async function authenticatedFetch(path, options = {}) {
+  if (localDevMode) return fetch(apiUrl(path), options);
   if (!supabase) throw new Error('O acesso seguro ainda não foi configurado.');
   const { data, error } = await supabase.auth.getSession();
   if (error || !data.session?.access_token) throw new Error('Entre novamente para continuar.');

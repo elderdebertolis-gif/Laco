@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import { CalendarDays, Check, CheckCheck, ChevronRight, CircleHelp, ClipboardList, Heart, LayoutDashboard, ListChecks, LogOut, Menu, Plus, Search, Users, Wallet, Armchair, Store, X, Trash2, Utensils, CalendarClock, CircleDollarSign, Download, Printer, Clock3, FileText, GitBranch, UserRound, CreditCard } from 'lucide-react';
+import { CalendarDays, Check, CheckCheck, ChevronRight, CircleHelp, ClipboardList, Heart, LayoutDashboard, ListChecks, LogOut, Menu, Plus, Search, Users, Wallet, Armchair, Store, X, Trash2, Utensils, CalendarClock, CircleDollarSign, Download, Printer, Clock3, FileText, GitBranch, UserRound, CreditCard, ShieldCheck } from 'lucide-react';
 import './app.css';
 import './agenda.css';
 import './finance.css';
@@ -33,7 +33,7 @@ const phaseDateLabel = (phase,eventDate) => {
   const prefix=phase==='Depois do casamento'?'Depois de ':'Antes de ';
   return `${prefix}${date.toLocaleDateString('pt-BR',{month:'long',year:'numeric',timeZone:'UTC'})}`;
 };
-function App({onSignOut}){
+function App({onSignOut,localMode=false}){
   const [data,setData]=useState(null),[view,setView]=useState('dashboard'),[modal,setModal]=useState(null),[toast,setToast]=useState(''),[error,setError]=useState(''),[busy,setBusy]=useState(false),[mobileMenu,setMobileMenu]=useState(false),[providerTask,setProviderTask]=useState(null),[providerPickerTask,setProviderPickerTask]=useState(null),[editingRecord,setEditingRecord]=useState(null);
   const [taskSearch,setTaskSearch]=useState(''),[taskFilter,setTaskFilter]=useState('all'),[taskPhaseFilter,setTaskPhaseFilter]=useState('all'),[taskCategoryFilter,setTaskCategoryFilter]=useState('all'),[guestSearch,setGuestSearch]=useState(''),[guestFilter,setGuestFilter]=useState('all');
   const [settingsEdit,setSettingsEdit]=useState(null);
@@ -101,7 +101,8 @@ function App({onSignOut}){
       <div className="profile"><div className="avatar"><Heart size={15}/></div><div><strong>Seu casamento</strong><small>Planejamento</small></div></div>
     </aside>
     <main>
-      <header className="topbar"><button className="menu-btn" onClick={()=>setMobileMenu(!mobileMenu)} aria-label="Abrir menu"><Menu/></button><div className="event-chip"><Heart size={17}/><div><small>DATA DO CASAMENTO</small><strong>{weddingDate?weddingDate.toLocaleDateString('pt-BR',{day:'numeric',month:'long',year:'numeric'}):'Defina a data'}</strong></div><button onClick={()=>setSettingsEdit('date')}>Editar</button></div><div className="top-actions"><button aria-label="Ajuda"><CircleHelp size={18}/><span>Ajuda</span></button><button onClick={onSignOut} aria-label="Sair da conta" title="Sair da conta"><LogOut size={18}/><span>Sair</span></button></div></header>
+      <header className="topbar"><button className="menu-btn" onClick={()=>setMobileMenu(!mobileMenu)} aria-label="Abrir menu"><Menu/></button><div className="event-chip"><Heart size={17}/><div><small>DATA DO CASAMENTO</small><strong>{weddingDate?weddingDate.toLocaleDateString('pt-BR',{day:'numeric',month:'long',year:'numeric'}):'Defina a data'}</strong></div><button onClick={()=>setSettingsEdit('date')}>Editar</button></div><div className="top-actions"><button aria-label="Ajuda"><CircleHelp size={18}/><span>Ajuda</span></button>{onSignOut&&<button onClick={onSignOut} aria-label="Sair da conta" title="Sair da conta"><LogOut size={18}/><span>Sair</span></button>}</div></header>
+      {localMode&&<div className="local-mode-banner" role="status"><ShieldCheck size={16}/> Modo de teste local: acesso liberado apenas pelo Docker neste computador.</div>}
       {error&&<div className="error-banner"><span>{error}</span><button onClick={refresh}>Tentar novamente</button><button aria-label="Fechar aviso" onClick={()=>setError('')}><X size={16}/></button></div>}
       <div className="content">
         {view==='dashboard'&&<>
