@@ -1,0 +1,47 @@
+main:has(.agenda-topline){background:#fff;min-height:100vh}
+.content:has(.agenda-topline){max-width:none;padding:28px max(34px,calc((100vw - 1280px)/2)) 60px}
+.agenda-topline{display:grid;grid-template-columns:275px minmax(230px,420px) 1fr;gap:25px;align-items:center;margin:0 0 27px}
+.agenda-topline h1{font:600 27px/1.2 "Playfair Display",serif;color:#202a36}
+.agenda-progress-copy{font-size:14px;color:#202a36;margin-bottom:11px}
+.agenda-progress-copy strong{font-weight:700}
+.agenda-progress{height:14px;border-radius:10px;background:#efefef;overflow:hidden}
+.agenda-progress i{display:block;height:100%;min-width:14px;border-radius:10px;background:linear-gradient(90deg,#f05c70,#ee936f);transition:width .25s}
+.agenda-actions{display:flex;justify-content:flex-end;gap:26px}
+.agenda-actions button{display:flex;align-items:center;gap:7px;border:0;background:none;color:#26313d;font:500 13px "DM Sans";cursor:pointer}
+.agenda-actions button:hover{color:#d94f62}
+.agenda-layout{display:grid;grid-template-columns:265px minmax(0,1fr);gap:34px;align-items:start}
+.agenda-filters{position:sticky;top:24px;max-height:calc(100vh - 40px);overflow:auto;padding:0 0 20px;scrollbar-width:thin}
+.agenda-filters section{margin-bottom:24px}
+.agenda-filters h2{font:700 11px "DM Sans";letter-spacing:1px;color:#1f2935;margin:0 0 10px}
+.agenda-filters section>button{display:flex;align-items:center;gap:9px;width:100%;min-height:34px;text-align:left;border:0;background:transparent;color:#26313d;padding:6px 9px;font:400 13px "DM Sans";cursor:pointer}
+.agenda-filters section>button:hover,.agenda-filters section>button.selected{background:#fff3e8}
+.agenda-filters section>button span{margin-left:auto;color:#89929a;font-size:12px}
+.agenda-filters .filter-dot{width:9px;height:9px;border-radius:50%;background:#bbb;flex:none}
+.agenda-filters .filter-dot.complete{background:#50995c}.agenda-filters .filter-dot.pending{background:#f0a35d}.agenda-filters .filter-dot.date-dot{width:8px;height:8px;background:#c4c7ca}
+.agenda-filters .timeline-filter{position:relative;padding-bottom:1px}
+.agenda-filters .timeline-filter:before{content:"";position:absolute;width:1px;left:12px;top:27px;bottom:1px;background:#d2d4d5}
+.agenda-filters .timeline-filter>button{position:relative;z-index:1}
+.agenda-main{min-width:0}
+.task-search{height:38px;display:flex;align-items:center;gap:9px;color:#98a0a7;margin:0 0 11px;border-bottom:1px solid #eee}
+.task-search input{border:0;outline:0;width:100%;background:transparent;color:#202a36;font:400 13px "DM Sans"}
+.task-create{height:68px;width:100%;display:flex;align-items:center;gap:15px;padding:0 15px;border:1px solid #d8d8d8;border-radius:9px;background:#fff;text-align:left;color:#87909b;font:400 16px "DM Sans";cursor:pointer;margin-bottom:28px}
+.task-create:hover{border-color:#ef7780;color:#cb5866}
+.task-create>span{width:37px;height:37px;border:1px solid #f06070;border-radius:50%;display:grid;place-items:center;color:#f05d6d;flex:none}
+.agenda-group{margin:0 0 27px}
+.agenda-group>header{display:flex;align-items:baseline;justify-content:space-between;gap:14px;margin-bottom:11px}
+.agenda-group>header h2{font:600 18px "DM Sans";color:#202a36;margin:0}
+.agenda-group>header span{color:#77818c;font:400 12px "DM Sans";text-align:right}
+.agenda-task-list{border:1px solid #d8d8d8;border-radius:8px;overflow:hidden}
+.agenda-task{min-height:72px;display:grid;grid-template-columns:36px minmax(0,1fr) auto 24px;align-items:center;gap:12px;padding:12px 15px;border-bottom:1px solid #dedede;background:#fff}
+.agenda-task:last-child{border-bottom:0}.agenda-task:nth-child(odd){background:#fafafa}
+.agenda-check{width:36px;height:36px;border-radius:50%;border:1px solid #c6c7c9;background:white;color:white;display:grid;place-items:center;cursor:pointer}
+.agenda-check:hover{border-color:#49a65e}.agenda-check.checked{background:#08ae3e;border-color:#08ae3e}
+.agenda-task-content{min-width:0}.agenda-task-content>strong{display:block;color:#25313e;font:400 15px/1.35 "DM Sans";overflow-wrap:anywhere}
+.agenda-task-meta{display:flex;align-items:center;gap:10px;margin-top:6px}
+.agenda-category{display:inline-block;padding:3px 6px;border-radius:2px;background:#f0f1f1;color:#848a90;font:400 11px "DM Sans"}
+.essential-label{color:#b35d40;font:600 10px "DM Sans"}
+.agenda-task.done .agenda-task-content>strong{text-decoration:line-through;color:#757575}.agenda-task.done{background:#f7f7f7}
+.agenda-task-date{white-space:nowrap;color:#9299a0;font:400 11px "DM Sans"}.agenda-delete{opacity:.45}.agenda-delete:hover{opacity:1}
+@media(max-width:1050px){.agenda-topline{grid-template-columns:230px minmax(200px,1fr)}.agenda-actions{grid-column:1/-1;justify-content:flex-end}.agenda-layout{grid-template-columns:220px minmax(0,1fr);gap:24px}}
+@media(max-width:760px){.content:has(.agenda-topline){padding:22px 16px 45px}.agenda-topline{grid-template-columns:1fr;gap:12px;margin-bottom:22px}.agenda-topline h1{font-size:25px}.agenda-actions{grid-column:auto;justify-content:flex-start}.agenda-layout{grid-template-columns:1fr;gap:18px}.agenda-filters{position:static;max-height:none;overflow:visible;padding-bottom:0}.agenda-filters section{margin-bottom:16px}.agenda-filters .timeline-filter{display:flex;flex-wrap:wrap;gap:4px}.agenda-filters .timeline-filter h2{width:100%}.agenda-filters .timeline-filter:before{display:none}.agenda-filters .timeline-filter>button{width:auto;min-height:30px;border:1px solid #eee;border-radius:15px;padding:4px 8px;font-size:11px}.agenda-filters .timeline-filter>button .filter-dot{display:none}.agenda-filters .timeline-filter>button span{margin-left:3px}.agenda-filters section:not(.timeline-filter)>button{width:50%;display:inline-flex}.agenda-task{grid-template-columns:34px minmax(0,1fr) 20px;padding:11px 9px;gap:9px}.agenda-task-date{display:none}.agenda-check{width:32px;height:32px}.agenda-task-content>strong{font-size:13px}.agenda-group>header h2{font-size:16px}.agenda-group>header span{font-size:10px}.task-create{height:58px;font-size:14px}}
+@media print{.sidebar,.topbar,.agenda-filters,.agenda-actions,.task-search,.task-create,.agenda-delete,.sync-indicator{display:none!important}main:has(.agenda-topline){background:white}.app-shell{display:block}.content:has(.agenda-topline){padding:0;max-width:none}.agenda-topline{grid-template-columns:1fr 1fr;margin-bottom:20px}.agenda-layout{display:block}.agenda-group{break-inside:avoid}.agenda-task{min-height:54px}.agenda-task-list{overflow:visible}}

@@ -1,0 +1,96 @@
+/* Keep the wedding look while making small labels and financial figures easier to scan. */
+body {
+  font-size: 14px;
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+button,
+input,
+select,
+textarea {
+  font-family: "DM Sans", sans-serif;
+}
+
+.stat-card strong,
+.mini-stat strong,
+.budget-hero strong,
+.budget-summary-grid .budget-stat > strong,
+.budget-usage > div:first-child > span,
+.budget-usage > small,
+.proposal-summary strong,
+.proposal-value strong,
+.budget-category-total strong,
+.budget-line-amount strong,
+.budget-line-paid strong,
+.budget-line-due strong,
+.vendor-finances strong,
+.payment-panel-total strong,
+.payment-amount,
+.decision-option > b {
+  font-family: "DM Sans", sans-serif;
+  font-variant-numeric: lining-nums tabular-nums;
+  font-feature-settings: "lnum" 1, "tnum" 1;
+  font-weight: 700;
+  letter-spacing: -0.025em;
+}
+
+.stat-card strong { font-size: 20px; }
+.mini-stat strong { font-size: 23px; }
+.budget-hero strong { font-size: 30px; }
+.budget-summary-grid .budget-stat > strong { font-size: clamp(20px, 2vw, 26px); }
+.proposal-summary strong { font-size: 18px; }
+.proposal-value strong { font-size: 12px; }
+.budget-category-total strong { font-size: 17px; }
+.budget-line-amount strong,
+.budget-line-paid strong,
+.budget-line-due strong { font-size: 12px; }
+.vendor-finances strong { font-size: 12px; }
+.payment-panel-total strong { font-size: 20px; }
+.payment-amount { font-size: 13px; }
+.decision-option > b { font-size: 12px; }
+
+.budget-summary-grid article > span,
+.budget-stat-top > span { font-size: 10px; }
+.budget-summary-grid article > small,
+.budget-stat > small { font-size: 11px !important; }
+.budget-usage > small { font-size: 11px; }
+.proposal-value span,
+.budget-line-amount span,
+.budget-line-paid span,
+.budget-line-due span,
+.vendor-finances span { font-size: 9px; }
+.vendor-card .vendor-payment-plan { font-size: 10px; }
+.vendor-card .vendor-payment-notes { font-size: 10px; }
+
+@media (max-width: 760px) {
+  .budget-summary-grid .budget-stat > strong { font-size: clamp(18px, 4vw, 22px); }
+  .budget-line {
+    grid-template-columns: repeat(3, minmax(0, 1fr)) 34px 22px;
+    gap: 7px;
+    padding: 12px 0;
+  }
+  .budget-line-name { grid-column: 1 / -1; }
+  .budget-line-amount,
+  .budget-line-paid,
+  .budget-line-due { text-align: left; }
+  .budget-line-amount span,
+  .budget-line-paid span,
+  .budget-line-due span { font-size: 9px; }
+  .budget-line-amount strong,
+  .budget-line-paid strong,
+  .budget-line-due strong { font-size: 11px; }
+  .budget-edit { align-self: center; font-size: 9px; }
+  .budget-line > .icon-btn { align-self: center; }
+}
+
+@media (max-width: 420px) {
+  .budget-summary-grid .budget-stat > strong { font-size: 17px; }
+  .budget-line { grid-template-columns: repeat(3, minmax(0, 1fr)) 31px 20px; gap: 5px; }
+  .budget-line-amount strong,
+  .budget-line-paid strong,
+  .budget-line-due strong { font-size: 10px; }
+  .vendor-finances { gap: 3px; padding: 9px 7px; }
+  .vendor-finances strong { font-size: 11px; }
+}
