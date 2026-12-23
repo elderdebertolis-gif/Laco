@@ -2,7 +2,7 @@
 
 O repositório está preparado para Cloudflare Pages (React/Vite), Render (API Node.js) e Supabase (PostgreSQL, autenticação e arquivos). Este guia não publica nada e não migra os dados que estão no Docker local.
 
-O Docker Compose local habilita um modo de teste sem login, mas publica as portas somente em `127.0.0.1`. Esse bypass exige host `localhost`, `127.0.0.1` ou `::1`, além de `NODE_ENV=development` e `LOCAL_DEV_ACCESS=true`; a imagem do backend usa `NODE_ENV=production` por padrão, onde autenticação é obrigatória e o modo local é rejeitado.
+O Docker Compose local usa o mesmo login Supabase que a hospedagem e publica as portas somente em `127.0.0.1`. Para testar o login local, copie `.env.example` para `.env` e configure `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY` e `AUTH_ALLOWED_EMAILS`. Com `STORAGE_DRIVER=local`, o PostgreSQL e os documentos continuam nos volumes Docker; a chave secreta do Supabase não é necessária. O Compose recria os contêineres com `docker compose up --build -d` após preencher `.env`.
 
 ## 1. Criar e proteger o projeto Supabase
 

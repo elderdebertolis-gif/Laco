@@ -46,14 +46,12 @@ function LoginForm({ message = '' }) {
 }
 
 export function AuthGate({ children }) {
-  const localMode = import.meta.env.VITE_LOCAL_MODE === 'true';
   const [session, setSession] = useState(null);
   const [ready, setReady] = useState(false);
   const [gate, setGate] = useState('loading');
   const [message, setMessage] = useState('');
 
   useEffect(() => {
-    if (localMode) { setReady(true); setGate('local'); return; }
     if (!supabase) { setReady(true); setGate('unconfigured'); return; }
     let active = true;
     supabase.auth.getSession().then(({ data }) => {
@@ -72,7 +70,7 @@ export function AuthGate({ children }) {
       }
     });
     return () => { active = false; subscription.unsubscribe(); };
-  }, [localMode]);
+  }, []);
 
   useEffect(() => {
     if (!ready || !supabase) return;
@@ -101,10 +99,9 @@ export function AuthGate({ children }) {
   }, [ready, session]);
 
   const signOut = async () => { await supabase?.auth.signOut({ scope: 'local' }); };
-  if (gate === 'local') return React.cloneElement(children, { onSignOut: null, localMode: true });
   if (!ready || gate === 'loading' || gate === 'checking') return <main className="auth-page"><div className="auth-loading"><div className="brand-mark">laço<i>✦</i></div><p>Verificando o acesso seguro…</p></div></main>;
   if (gate === 'unconfigured') return <AuthCard eyebrow="CONFIGURAÇÃO NECESSÁRIA" title="O acesso seguro ainda não está conectado" icon={LockKeyhole}>
-    <p className="auth-description">Configure a URL e a chave pública do Supabase no ambiente do frontend. O planejamento permanece bloqueado até a autenticação ser configurada.</p>
+    <p className="auth-description">Local e hospedado usam o mesmo Supabase Auth. Configure SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY e AUTH_ALLOWED_EMAILS no arquivo .env local. O planejamento permanece bloqueado até essa configuração.</p>
   </AuthCard>;
   if (gate === 'signed-out') return <LoginForm message={message}/>;
   if (gate === 'blocked') return <AuthCard eyebrow="ACESSO BLOQUEADO" title="Não foi possível abrir este espaço" icon={LockKeyhole}>

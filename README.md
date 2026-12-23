@@ -13,7 +13,7 @@ Aplicação web com React + Vite, API Node.js/Express e PostgreSQL, executada co
 
 3. Abra [http://localhost:5173](http://localhost:5173). A API fica em [http://localhost:3001/api/health](http://localhost:3001/api/health).
 
-Na primeira inicialização, o banco cria as tabelas e configurações neutras. O volume `postgres_data` mantém os dados quando os contêineres são reiniciados. No Docker local, o modo de teste abre o planejamento sem Supabase; as portas ficam vinculadas a `127.0.0.1` e a API só ignora a autenticação para host local quando `NODE_ENV=development` e `LOCAL_DEV_ACCESS=true`. A imagem do backend usa `NODE_ENV=production` por padrão e exige autenticação configurada. Para parar a aplicação, use `Ctrl+C`; depois, `docker compose down`. Para apagar também o banco, use `docker compose down -v`.
+Na primeira inicialização, o banco cria as tabelas e configurações neutras. O volume `postgres_data` mantém os dados quando os contêineres são reiniciados. Local e hospedado usam o mesmo login Supabase; sem configurar o projeto Supabase, as telas privadas ficam bloqueadas. Para parar a aplicação, use `Ctrl+C`; depois, `docker compose down`. Para apagar também o banco, use `docker compose down -v`.
 
 ## Serviços
 
@@ -21,7 +21,13 @@ Na primeira inicialização, o banco cria as tabelas e configurações neutras. 
 - `api`: API Express em `localhost:3001`.
 - `db`: PostgreSQL 17, acessível apenas pela rede interna do Compose.
 
-Para testar localmente, abra [http://localhost:5173](http://localhost:5173). Um aviso identifica o modo local. A hospedagem continua usando autenticação por e-mail; configure a URL e as chaves do Supabase e `AUTH_ALLOWED_EMAILS` nos serviços de hospedagem, sem habilitar as flags do modo local. A chave secreta do Supabase fica somente no backend. O arquivo `.env` não deve ser commitado.
+Para testar o login local com o mesmo fluxo da hospedagem:
+
+1. Copie `.env.example` para `.env`.
+2. Preencha `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY` e `AUTH_ALLOWED_EMAILS`. Crie as contas autorizadas no painel Supabase. Com `STORAGE_DRIVER=local`, deixe `SUPABASE_SECRET_KEY` vazia; o banco de casamento e os documentos continuam nos volumes Docker locais.
+3. Execute `docker compose up --build -d` e abra [http://localhost:5173](http://localhost:5173).
+
+O frontend envia as credenciais ao Supabase Auth e a API Node valida a sessão, tanto local quanto hospedada. A chave secreta só é necessária no backend quando usar o Storage privado do Supabase. O arquivo `.env` não deve ser commitado.
 
 ## Funcionalidades
 

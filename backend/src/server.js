@@ -24,7 +24,6 @@ const storageDriver = process.env.STORAGE_DRIVER || 'local';
 const storageBucket = process.env.SUPABASE_STORAGE_BUCKET || 'wedding-documents';
 const allowedEmails = new Set(String(process.env.AUTH_ALLOWED_EMAILS || '').split(',').map(value => value.trim().toLowerCase()).filter(Boolean));
 const allowedOrigins = new Set(String(process.env.CORS_ORIGINS || 'http://localhost:5173,http://127.0.0.1:5173').split(',').map(value => value.trim()).filter(Boolean));
-const localDevAccess = process.env.NODE_ENV === 'development' && process.env.LOCAL_DEV_ACCESS === 'true';
 app.set('trust proxy', Number(process.env.TRUST_PROXY || 0));
 app.use(helmet());
 app.use((req,res,next)=>{
@@ -45,11 +44,6 @@ const apiLimiter=rateLimit({windowMs:15*60*1000,limit:600,standardHeaders:'draft
 const rsvpLimiter=rateLimit({windowMs:15*60*1000,limit:30,standardHeaders:'draft-8',legacyHeaders:false,message:{error:'Muitas tentativas. Aguarde alguns minutos e tente novamente.'}});
 
 async function requireAccess(req,res,next){
-  const hostname=String(req.hostname||'').replace(/^\[|\]$/g,'').toLowerCase();
-  if(localDevAccess&&['localhost','127.0.0.1','::1'].includes(hostname)){
-    req.authUser={id:'local-development',email:'local@localhost'};
-    return next();
-  }
   if(!authClient)return res.status(503).json({error:'Autenticação não configurada.'});
   if(!allowedEmails.size)return res.status(503).json({error:'A lista de contas autorizadas não foi configurada.'});
   const token=String(req.get('authorization')||'').match(/^Bearer\s+(.+)$/i)?.[1];
@@ -148,7 +142,6 @@ async function initialize() {
   if(!['local','supabase'].includes(storageDriver))throw new Error('STORAGE_DRIVER deve ser local ou supabase.');
   if(storageDriver==='supabase'&&(!storageClient||!storageBucket))throw new Error('Configure SUPABASE_URL, SUPABASE_SECRET_KEY e SUPABASE_STORAGE_BUCKET para usar o armazenamento privado.');
   if(process.env.NODE_ENV==='production'){
-    if(process.env.LOCAL_DEV_ACCESS==='true')throw new Error('LOCAL_DEV_ACCESS não pode ser ativado em produção.');
     if(!process.env.DATABASE_URL||!authClient||!allowedEmails.size)throw new Error('Produção exige DATABASE_URL, autenticação Supabase e AUTH_ALLOWED_EMAILS.');
     if(storageDriver!=='supabase'||!storageClient)throw new Error('Produção exige armazenamento Supabase privado.');
     if(!process.env.CORS_ORIGINS||[...allowedOrigins].some(origin=>!origin.startsWith('https://')))throw new Error('Produção exige CORS_ORIGINS com origens HTTPS explícitas.');

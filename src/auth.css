@@ -1,5 +1,4 @@
 .auth-page{min-height:100vh;display:grid;place-items:center;padding:24px;background:radial-gradient(ellipse at top,#f1e8df,#f8f6f1 55%,#edf1eb)}
-.local-mode-banner{display:flex;align-items:center;gap:8px;padding:9px 24px;background:#eef4ef;border-bottom:1px solid #d8e4da;color:#476453;font-size:11px;font-weight:600}.local-mode-banner svg{flex:none}
 .auth-card{width:min(440px,100%);padding:34px;background:#fff;border:1px solid #ece9e2;border-radius:18px;box-shadow:0 20px 65px rgba(36,52,47,.12)}
 .auth-brand{display:flex;align-items:center;gap:5px;margin-bottom:29px;color:var(--ink)}.auth-brand span{font:600 27px "Playfair Display",serif}.auth-brand i{font-style:normal;color:var(--rose)}
 .auth-icon{width:42px;height:42px;display:grid;place-items:center;border-radius:12px;background:var(--sage-soft);color:var(--sage);margin-bottom:17px}
