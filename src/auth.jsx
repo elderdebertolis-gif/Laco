@@ -112,7 +112,7 @@ export function AuthGate({ children }) {
       } finally {
         if (active) setReady(true);
       }
-    });
+    })();
     return () => { active = false; window.removeEventListener('laco:auth-expired', expired); };
   }, []);
 
