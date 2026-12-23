@@ -12,6 +12,8 @@ import { createUser, DUMMY_PASSWORD_HASH, hashPassword, hashSessionToken, normal
 const { Pool } = pg;
 const pool = new Pool({ connectionString: process.env.DATABASE_URL });
 const app = express();
+const defaultAdminEmail = 'elder.debertolis@gmail.com';
+const defaultAdminName = 'Elder Debertolis';
 const supabaseUrl = String(process.env.SUPABASE_URL || '').replace(/\/+$/, '');
 const supabaseSecretKey = process.env.SUPABASE_SECRET_KEY || '';
 const storageClient = supabaseUrl && supabaseSecretKey
@@ -185,18 +187,18 @@ async function initialize() {
         ALTER TABLE app_users ADD CONSTRAINT app_users_role_check CHECK(role IN ('admin','organizer','viewer'));
       END IF;
     END $$`);
+  await pool.query("UPDATE app_users SET role='admin',display_name=CASE WHEN btrim(display_name)='' THEN $1 ELSE display_name END WHERE email=$2",[defaultAdminName,defaultAdminEmail]);
   await pool.query(`UPDATE app_users SET role='admin'
     WHERE id=(SELECT id FROM app_users WHERE is_active=true AND role='organizer' ORDER BY created_at,id LIMIT 1)
       AND NOT EXISTS(SELECT 1 FROM app_users WHERE role='admin' AND is_active=true)`);
   await pool.query('ALTER TABLE app_users ENABLE ROW LEVEL SECURITY; ALTER TABLE app_sessions ENABLE ROW LEVEL SECURITY');
   const {rows:[userCount]}=await pool.query('SELECT count(*)::int AS count FROM app_users');
   if(userCount.count===0){
-    const email=process.env.INITIAL_ADMIN_EMAIL;
     const password=process.env.INITIAL_ADMIN_PASSWORD;
+    const email=process.env.INITIAL_ADMIN_EMAIL||(password?defaultAdminEmail:'');
     if(process.env.NODE_ENV==='production'&&(!email||!password))throw new Error('Produção exige INITIAL_ADMIN_EMAIL e INITIAL_ADMIN_PASSWORD na primeira inicialização da conta.');
-    if(email||password){
-      if(!email||!password)throw new Error('Configure INITIAL_ADMIN_EMAIL e INITIAL_ADMIN_PASSWORD juntos.');
-      await createUser(pool,email,password,{name:process.env.INITIAL_ADMIN_NAME||'',role:'admin'});
+    if(password){
+      await createUser(pool,email,password,{name:process.env.INITIAL_ADMIN_NAME||defaultAdminName,role:'admin'});
       console.log(`Conta inicial criada para ${normalizeEmail(email)}.`);
     }
   }

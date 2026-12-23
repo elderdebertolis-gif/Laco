@@ -14,7 +14,7 @@ function AuthCard({ eyebrow, title, children, icon = ShieldCheck }) {
 }
 
 function LoginForm({ message = '', onLogin }) {
-  const [email, setEmail] = useState('');
+  const [email, setEmail] = useState('elder.debertolis@gmail.com');
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -46,8 +46,8 @@ function LoginForm({ message = '', onLogin }) {
 }
 
 function FirstUserForm({ onCreated }) {
-  const [name,setName]=useState('');
-  const [email,setEmail]=useState('');
+  const [name,setName]=useState('Elder Debertolis');
+  const [email,setEmail]=useState('elder.debertolis@gmail.com');
   const [password,setPassword]=useState('');
   const [confirm,setConfirm]=useState('');
   const [error,setError]=useState('');
@@ -160,5 +160,5 @@ export function AuthGate({ children }) {
     <p className="auth-message" role="alert">{message || 'A conta não foi autorizada.'}</p>
     <button className="primary auth-retry" onClick={handleSignOut}><LogOut size={16}/>Sair e tentar outra conta</button>
   </AuthCard>;
-  return React.cloneElement(children, { onSignOut: handleSignOut, signedInEmail:user?.email });
+  return React.cloneElement(children, { onSignOut: handleSignOut, signedInUser:user });
 }

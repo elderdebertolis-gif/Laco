@@ -5,7 +5,7 @@ A aplicação usa React/Vite, API Node.js e PostgreSQL. O login é próprio do a
 ## Contas e sessões
 
 - No Docker local, a primeira conta pode ser criada uma única vez pelo endereço localhost.
-- Em produção, configure `INITIAL_ADMIN_EMAIL` e `INITIAL_ADMIN_PASSWORD` como segredos do backend antes do primeiro início de um banco vazio. Remova a senha do ambiente após a criação.
+- Em produção, a conta inicial padrão é `elder.debertolis@gmail.com`, com perfil `admin`. Configure `INITIAL_ADMIN_PASSWORD` como segredo antes do primeiro início de um banco vazio; a senha não fica na seed nem no repositório. Você pode substituir o e-mail com `INITIAL_ADMIN_EMAIL`. Remova a senha do ambiente após a criação.
 - Senhas usam scrypt. Sessões são tokens aleatórios guardados como hash no PostgreSQL, expiram após sete dias por padrão e são revogadas no logout.
 - Não há cadastro público. Para adicionar uma conta depois, execute `npm run user:create` em um terminal interativo dentro do contêiner da API.
 - Perfis disponíveis: `admin`, `organizer` e `viewer`. A gestão no app é exclusiva de administradores; a API também bloqueia alterações para visualizadores.
