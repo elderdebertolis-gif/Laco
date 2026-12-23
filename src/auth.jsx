@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { LockKeyhole, LogIn, LogOut, ShieldCheck } from 'lucide-react';
-import { authenticatedFetch, supabase } from './api.js';
+import { authenticatedFetch, createFirstUser, getSessionToken, publicApiFetch, signIn, signOut } from './api.js';
 
 function AuthCard({ eyebrow, title, children, icon = ShieldCheck }) {
   const Icon = icon;
@@ -13,7 +13,7 @@ function AuthCard({ eyebrow, title, children, icon = ShieldCheck }) {
   </section></main>;
 }
 
-function LoginForm({ message = '' }) {
+function LoginForm({ message = '', onLogin }) {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
@@ -24,70 +24,112 @@ function LoginForm({ message = '' }) {
     setError('');
     setBusy(true);
     try {
-      const { error: authError } = await supabase.auth.signInWithPassword({ email: email.trim(), password });
-      if (authError) setError('Não foi possível entrar. Confira o e-mail e a senha.');
-    } catch {
-      setError('Não foi possível conectar ao serviço de autenticação.');
+      const user = await signIn(email.trim(), password);
+      onLogin(user);
+    } catch (error) {
+      setError(error.message || 'Não foi possível entrar.');
     } finally {
       setBusy(false);
     }
   };
 
   return <AuthCard eyebrow="ESPAÇO PRIVADO" title="Acessem o planejamento de vocês" icon={LockKeyhole}>
-    <p className="auth-description">Entre com um e-mail autorizado para continuar.</p>
+    <p className="auth-description">Entre com a conta cadastrada para este espaço.</p>
     {(error || message) && <p className="auth-message" role="alert">{error || message}</p>}
     <form className="auth-form" onSubmit={submit}>
       <label>E-mail<input type="email" autoComplete="username" value={email} onChange={event => setEmail(event.target.value)} required/></label>
       <label>Senha<input type="password" autoComplete="current-password" value={password} onChange={event => setPassword(event.target.value)} required/></label>
       <button className="primary" type="submit" disabled={busy}><LogIn size={16}/>{busy ? 'Verificando…' : 'Entrar'}</button>
     </form>
-    <p className="auth-footnote"><ShieldCheck size={14}/>Acesso disponível apenas para as contas autorizadas.</p>
+    <p className="auth-footnote"><ShieldCheck size={14}/>O acesso é privado e não há cadastro público.</p>
+  </AuthCard>;
+}
+
+function FirstUserForm({ onCreated }) {
+  const [email,setEmail]=useState('');
+  const [password,setPassword]=useState('');
+  const [confirm,setConfirm]=useState('');
+  const [error,setError]=useState('');
+  const [busy,setBusy]=useState(false);
+  const submit=async event=>{
+    event.preventDefault();
+    setError('');
+    if(password!==confirm){setError('As senhas não conferem.');return}
+    setBusy(true);
+    try{onCreated(await createFirstUser(email.trim(),password))}
+    catch(reason){setError(reason.message||'Não foi possível criar a conta.')}
+    finally{setBusy(false)}
+  };
+  return <AuthCard eyebrow="PRIMEIRO ACESSO LOCAL" title="Crie a conta de vocês" icon={LockKeyhole}>
+    <p className="auth-description">Esta configuração aparece somente uma vez e apenas neste computador. Depois, use esta conta na tela de login.</p>
+    {error&&<p className="auth-message" role="alert">{error}</p>}
+    <form className="auth-form" onSubmit={submit}>
+      <label>E-mail<input type="email" autoComplete="username" value={email} onChange={event=>setEmail(event.target.value)} required/></label>
+      <label>Senha<input type="password" autoComplete="new-password" value={password} onChange={event=>setPassword(event.target.value)} minLength={12} maxLength={128} required/><small className="auth-hint">Use pelo menos 12 caracteres.</small></label>
+      <label>Repita a senha<input type="password" autoComplete="new-password" value={confirm} onChange={event=>setConfirm(event.target.value)} minLength={12} maxLength={128} required/></label>
+      <button className="primary" type="submit" disabled={busy}><ShieldCheck size={16}/>{busy?'Criando conta…':'Criar conta privada'}</button>
+    </form>
+    <p className="auth-footnote"><ShieldCheck size={14}/>O cadastro público fica desativado após esta conta.</p>
   </AuthCard>;
 }
 
 export function AuthGate({ children }) {
   const [session, setSession] = useState(null);
+  const [user, setUser] = useState(null);
   const [ready, setReady] = useState(false);
   const [gate, setGate] = useState('loading');
+  const [canSetup,setCanSetup]=useState(false);
   const [message, setMessage] = useState('');
 
   useEffect(() => {
-    if (!supabase) { setReady(true); setGate('unconfigured'); return; }
     let active = true;
-    supabase.auth.getSession().then(({ data }) => {
-      if (!active) return;
-      setSession(data.session);
-      setReady(true);
-    }).catch(() => {
-      if (!active) return;
-      setMessage('Não foi possível consultar a sessão. Recarregue a página e tente novamente.');
-      setReady(true);
-    });
-    const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, nextSession) => {
-      if (active) {
-        setMessage('');
-        setSession(nextSession);
+    const expired = () => {
+      setSession(null);
+      setUser(null);
+      setGate('signed-out');
+      setMessage('Sua sessão expirou. Entre novamente.');
+    };
+    window.addEventListener('laco:auth-expired', expired);
+    (async () => {
+      if (getSessionToken()) {
+        setSession(true);
+        setReady(true);
+        return;
+      }
+      try {
+        const response = await publicApiFetch('/auth/status');
+        if (!response.ok) throw new Error('Não foi possível consultar a configuração de acesso.');
+        const status = await response.json();
+        if (active) {
+          setCanSetup(Boolean(status.canSetup));
+          setGate(status.configured ? 'signed-out' : status.canSetup ? 'first-setup' : 'unconfigured');
+        }
+      } catch {
+        if (active) {
+          setMessage('Não foi possível conectar ao servidor.');
+          setGate('blocked');
+        }
+      } finally {
+        if (active) setReady(true);
       }
     });
-    return () => { active = false; subscription.unsubscribe(); };
+    return () => { active = false; window.removeEventListener('laco:auth-expired', expired); };
   }, []);
 
   useEffect(() => {
-    if (!ready || !supabase) return;
-    if (!session) { setGate('signed-out'); return; }
+    if (!ready || !session) return;
     let active = true;
     setGate('checking');
-    authenticatedFetch('/session').then(async response => {
+    authenticatedFetch('/auth/session').then(async response => {
       if (response.ok) {
-        if (active) setGate('allowed');
+        const payload = await response.json();
+        if (active) { setUser(payload); setGate('allowed'); }
         return;
       }
       const payload = await response.json().catch(() => ({}));
       if (active) {
-        setMessage(response.status === 403
-          ? 'Esta conta não está autorizada a acessar o espaço.'
-          : payload.error || 'Não foi possível validar o acesso. Tente novamente.');
-        setGate('blocked');
+        setMessage(payload.error || 'Não foi possível validar o acesso. Tente novamente.');
+        setGate(response.status === 401 ? 'signed-out' : 'blocked');
       }
     }).catch(() => {
       if (active) {
@@ -98,15 +140,23 @@ export function AuthGate({ children }) {
     return () => { active = false; };
   }, [ready, session]);
 
-  const signOut = async () => { await supabase?.auth.signOut({ scope: 'local' }); };
+  const handleLogin = nextUser => { setMessage(''); setUser(nextUser); setSession(true); };
+  const handleSignOut = async () => {
+    await signOut().catch(() => {});
+    setSession(null);
+    setUser(null);
+    setMessage('');
+    setGate('signed-out');
+  };
   if (!ready || gate === 'loading' || gate === 'checking') return <main className="auth-page"><div className="auth-loading"><div className="brand-mark">laço<i>✦</i></div><p>Verificando o acesso seguro…</p></div></main>;
+  if (gate === 'first-setup'&&canSetup) return <FirstUserForm onCreated={handleLogin}/>;
   if (gate === 'unconfigured') return <AuthCard eyebrow="CONFIGURAÇÃO NECESSÁRIA" title="O acesso seguro ainda não está conectado" icon={LockKeyhole}>
-    <p className="auth-description">Local e hospedado usam o mesmo Supabase Auth. Configure SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY e AUTH_ALLOWED_EMAILS no arquivo .env local. O planejamento permanece bloqueado até essa configuração.</p>
+    <p className="auth-description">Crie a primeira conta configurando INITIAL_ADMIN_EMAIL e INITIAL_ADMIN_PASSWORD no ambiente do servidor. O login usa o Node e o PostgreSQL do app; não precisa de projeto Supabase.</p>
   </AuthCard>;
-  if (gate === 'signed-out') return <LoginForm message={message}/>;
+  if (gate === 'signed-out') return <LoginForm message={message} onLogin={handleLogin}/>;
   if (gate === 'blocked') return <AuthCard eyebrow="ACESSO BLOQUEADO" title="Não foi possível abrir este espaço" icon={LockKeyhole}>
     <p className="auth-message" role="alert">{message || 'A conta não foi autorizada.'}</p>
-    <button className="primary auth-retry" onClick={signOut}><LogOut size={16}/>Sair e tentar outra conta</button>
+    <button className="primary auth-retry" onClick={handleSignOut}><LogOut size={16}/>Sair e tentar outra conta</button>
   </AuthCard>;
-  return React.cloneElement(children, { onSignOut: signOut });
+  return React.cloneElement(children, { onSignOut: handleSignOut, signedInEmail:user?.email });
 }

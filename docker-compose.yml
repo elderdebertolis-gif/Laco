@@ -19,13 +19,15 @@ services:
     restart: unless-stopped
     environment:
       NODE_ENV: development
+      LOCAL_FIRST_USER_SETUP: "true"
       PORT: 3001
       DATABASE_URL: postgres://laco:${POSTGRES_PASSWORD:-laco_dev}@db:5432/laco
       DOCUMENTS_DIR: /data/documents
+      INITIAL_ADMIN_EMAIL: "${INITIAL_ADMIN_EMAIL:-}"
+      INITIAL_ADMIN_PASSWORD: "${INITIAL_ADMIN_PASSWORD:-}"
+      AUTH_SESSION_DAYS: "${AUTH_SESSION_DAYS:-7}"
       SUPABASE_URL: "${SUPABASE_URL:-}"
-      SUPABASE_PUBLISHABLE_KEY: "${SUPABASE_PUBLISHABLE_KEY:-}"
       SUPABASE_SECRET_KEY: "${SUPABASE_SECRET_KEY:-}"
-      AUTH_ALLOWED_EMAILS: "${AUTH_ALLOWED_EMAILS:-}"
       CORS_ORIGINS: "${CORS_ORIGINS:-http://localhost:5173,http://127.0.0.1:5173}"
       STORAGE_DRIVER: "${STORAGE_DRIVER:-local}"
       SUPABASE_STORAGE_BUCKET: "${SUPABASE_STORAGE_BUCKET:-wedding-documents}"
@@ -42,8 +44,6 @@ services:
     restart: unless-stopped
     environment:
       VITE_API_URL: http://localhost:3001
-      VITE_SUPABASE_URL: "${SUPABASE_URL:-}"
-      VITE_SUPABASE_PUBLISHABLE_KEY: "${SUPABASE_PUBLISHABLE_KEY:-}"
     ports:
       - "127.0.0.1:5173:5173"
     volumes:

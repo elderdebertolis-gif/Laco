@@ -5,6 +5,7 @@
   "type": "module",
   "scripts": {
     "start": "node src/server.js",
+    "user:create": "node src/create-user.js",
     "migrate:documents": "node src/migrate-document-storage.js"
   },
   "dependencies": {

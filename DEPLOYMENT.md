@@ -1,63 +1,44 @@
 # Preparar a hospedagem
 
-O repositório está preparado para Cloudflare Pages (React/Vite), Render (API Node.js) e Supabase (PostgreSQL, autenticação e arquivos). Este guia não publica nada e não migra os dados que estão no Docker local.
+A aplicação usa React/Vite, API Node.js e PostgreSQL. O login é próprio do app e não depende de Supabase Auth nem de outro projeto de autenticação. Nenhuma publicação ou migração dos dados locais foi feita.
 
-O Docker Compose local usa o mesmo login Supabase que a hospedagem e publica as portas somente em `127.0.0.1`. Para testar o login local, copie `.env.example` para `.env` e configure `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY` e `AUTH_ALLOWED_EMAILS`. Com `STORAGE_DRIVER=local`, o PostgreSQL e os documentos continuam nos volumes Docker; a chave secreta do Supabase não é necessária. O Compose recria os contêineres com `docker compose up --build -d` após preencher `.env`.
+## Contas e sessões
 
-## 1. Criar e proteger o projeto Supabase
+- No Docker local, a primeira conta pode ser criada uma única vez pelo endereço localhost.
+- Em produção, configure `INITIAL_ADMIN_EMAIL` e `INITIAL_ADMIN_PASSWORD` como segredos do backend antes do primeiro início de um banco vazio. Remova a senha do ambiente após a criação.
+- Senhas usam scrypt. Sessões são tokens aleatórios guardados como hash no PostgreSQL, expiram após sete dias por padrão e são revogadas no logout.
+- Não há cadastro público. Para adicionar uma conta depois, execute `npm run user:create` em um terminal interativo dentro do contêiner da API.
+- Para usar as mesmas credenciais nos dois ambientes, crie o mesmo e-mail e senha em cada banco. Os dados do casamento continuam em cada banco até você migrá-los.
 
-1. Crie um projeto Supabase e guarde a URL, a chave pública e a chave secreta.
-2. Em Auth, deixe o cadastro público e o acesso anônimo desativados. Crie somente as contas do casal, confirme os e-mails e habilite MFA quando possível.
-3. Crie um bucket de Storage chamado `wedding-documents`, marcado como **Private**, com limite de 8 MB e estes tipos: PDF, JPEG, PNG, WebP e DOCX.
-4. Configure `AUTH_ALLOWED_EMAILS` no backend com os e-mails autorizados, separados por vírgula. O backend rejeita qualquer conta fora dessa lista.
+## API Node
 
-O navegador recebe somente a chave pública. `SUPABASE_SECRET_KEY` e `DATABASE_URL` ficam no backend como segredos. O backend também habilita RLS e remove permissões de acesso às tabelas do casamento para os papéis públicos do Data API.
+Hospede a pasta `backend` como Docker e configure:
 
-## 2. Publicar a API no Render
-
-- Conecte o repositório GitHub e selecione Docker com diretório `backend`.
-- Health check: `/api/health`.
-- Configure as variáveis no serviço, sem incluí-las no Git:
-
-| Variável | Valor |
+| Variável | Uso |
 |---|---|
-| `DATABASE_URL` | String de conexão PostgreSQL fornecida pelo Supabase |
-| `SUPABASE_URL` | URL do projeto Supabase |
-| `SUPABASE_PUBLISHABLE_KEY` | Chave pública do Supabase |
-| `SUPABASE_SECRET_KEY` | Chave secreta do Supabase, somente no backend |
-| `AUTH_ALLOWED_EMAILS` | E-mails das contas autorizadas, separados por vírgula |
-| `CORS_ORIGINS` | Origem exata do site, por exemplo `https://laco.pages.dev` |
-| `STORAGE_DRIVER` | `supabase` |
-| `SUPABASE_STORAGE_BUCKET` | `wedding-documents` |
-| `TRUST_PROXY` | `1` |
+| `DATABASE_URL` | PostgreSQL persistente do ambiente hospedado |
+| `INITIAL_ADMIN_EMAIL` | E-mail da primeira conta; necessário no primeiro início do banco |
+| `INITIAL_ADMIN_PASSWORD` | Senha inicial; remova depois da criação |
+| `CORS_ORIGINS` | Origem HTTPS exata do frontend |
+| `TRUST_PROXY` | `1` quando o host estiver atrás de proxy |
+| `STORAGE_DRIVER` | `supabase` para documentos persistentes na hospedagem |
+| `SUPABASE_URL` | URL do projeto, somente para Storage de documentos |
+| `SUPABASE_SECRET_KEY` | Chave secreta, somente no backend e somente para Storage |
+| `SUPABASE_STORAGE_BUCKET` | Bucket privado, `wedding-documents` |
 
-O Render injeta `PORT`. O plano gratuito pode dormir quando fica sem acessos, então a primeira chamada após uma pausa demora mais.
+O login não precisa de Supabase. O armazenamento local de documentos funciona no Docker; em um host com disco efêmero, configure um armazenamento privado persistente antes de guardar contratos e comprovantes. O provider em nuvem implementado atualmente é Supabase Storage.
 
-## 3. Publicar o frontend no Cloudflare Pages
+## Frontend
 
-- Diretório raiz: raiz do repositório.
-- Comando de build: `npm ci && npm run build`.
-- Diretório de saída: `dist`.
-- Configure estas variáveis de build:
-  - `VITE_API_URL`: URL pública da API do Render, sem `/api` no final.
-  - `VITE_SUPABASE_URL`: URL do projeto Supabase.
-  - `VITE_SUPABASE_PUBLISHABLE_KEY`: chave pública do Supabase.
+No Cloudflare Pages, use a raiz do repositório, `npm ci && npm run build` e diretório de saída `dist`. Configure somente `VITE_API_URL`, com a URL pública da API e sem `/api` no final. O arquivo `public/_headers` aplica cabeçalhos de proteção; se usar domínio próprio para a API, ajuste também `connect-src` nesse arquivo.
 
-Depois de receber a URL `*.pages.dev`, use exatamente essa origem em `CORS_ORIGINS` no Render. Não coloque a chave secreta ou a string do banco em variáveis `VITE_`.
-O arquivo `public/_headers` restringe scripts e conexões aos serviços usados. Se publicar a API em domínio próprio, inclua a origem em `connect-src` da política de conteúdo e em `CORS_ORIGINS`.
+## Dados locais
 
-## 4. Levar os dados locais
+O PostgreSQL e os documentos locais permanecem nos volumes Docker e não são enviados ao Git. Antes da migração, faça backup do PostgreSQL e confirme o destino. A migração transfere dados de convidados, fornecedores, orçamento e documentos; não execute antes de escolher e autorizar o banco de destino.
 
-Os dados atuais ficam no volume Docker e não foram enviados ao Git ou a qualquer serviço externo. Antes da hospedagem, faça uma cópia de segurança do PostgreSQL. Se houver documentos locais, configure as variáveis privadas do Supabase e execute `npm run migrate:documents` no contêiner da API para copiá-los ao bucket privado. Depois, faça a migração do PostgreSQL preservando as tabelas e registros existentes.
+## Proteções
 
-Essa transferência envia contatos de convidados, fornecedores, orçamento e documentos para o projeto Supabase escolhido. Ela deve ser feita somente depois de confirmar o projeto de destino e a migração dos dados. Não remova o volume Docker nem a cópia local até verificar a restauração no banco hospedado.
-
-## Proteções implementadas
-
-- Todas as rotas de planejamento exigem uma sessão válida e um e-mail permitido.
-- A tela não oferece cadastro público; os usuários são criados no painel do Supabase.
-- O endpoint público RSVP só expõe os campos necessários para aquele convite e é limitado por IP.
-- CORS permite somente as origens definidas; a API também limita tentativas e aplica cabeçalhos de segurança.
-- Documentos usam um bucket privado, são baixados pela API autenticada e passam por limite de tamanho e verificação do tipo real do arquivo.
-- O Compose local vincula as portas apenas ao computador local.
-- Cloudflare Pages aplica cabeçalhos de proteção definidos em `public/_headers`.
+- Planejamento e documentos exigem sessão válida.
+- Limite de tentativas de login e RSVP, CORS por origem exata e cabeçalhos de segurança.
+- Sem cadastro público; a criação inicial local é limitada a localhost e ocorre apenas quando ainda não há contas.
+- As portas do Compose local ficam limitadas ao próprio computador.

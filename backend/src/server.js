@@ -7,23 +7,20 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import { mkdir, unlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { CHECKLIST_VERSION, DEFAULT_WEDDING_TASKS, checklistDueDate } from './wedding-checklist.js';
+import { createUser, DUMMY_PASSWORD_HASH, hashSessionToken, normalizeEmail, validateAccount, verifyPassword } from './auth.js';
 
 const { Pool } = pg;
 const pool = new Pool({ connectionString: process.env.DATABASE_URL });
 const app = express();
 const supabaseUrl = String(process.env.SUPABASE_URL || '').replace(/\/+$/, '');
-const supabasePublishableKey = process.env.SUPABASE_PUBLISHABLE_KEY || '';
 const supabaseSecretKey = process.env.SUPABASE_SECRET_KEY || '';
-const authClient = supabaseUrl && supabasePublishableKey
-  ? createClient(supabaseUrl, supabasePublishableKey, { auth: { autoRefreshToken: false, persistSession: false, detectSessionInUrl: false } })
-  : null;
 const storageClient = supabaseUrl && supabaseSecretKey
   ? createClient(supabaseUrl, supabaseSecretKey, { auth: { autoRefreshToken: false, persistSession: false, detectSessionInUrl: false } })
   : null;
 const storageDriver = process.env.STORAGE_DRIVER || 'local';
 const storageBucket = process.env.SUPABASE_STORAGE_BUCKET || 'wedding-documents';
-const allowedEmails = new Set(String(process.env.AUTH_ALLOWED_EMAILS || '').split(',').map(value => value.trim().toLowerCase()).filter(Boolean));
 const allowedOrigins = new Set(String(process.env.CORS_ORIGINS || 'http://localhost:5173,http://127.0.0.1:5173').split(',').map(value => value.trim()).filter(Boolean));
+const localFirstUserSetup = process.env.NODE_ENV === 'development' && process.env.LOCAL_FIRST_USER_SETUP === 'true';
 app.set('trust proxy', Number(process.env.TRUST_PROXY || 0));
 app.use(helmet());
 app.use((req,res,next)=>{
@@ -42,30 +39,46 @@ app.use(express.json({ limit: '1mb' }));
 const documentsDir = process.env.DOCUMENTS_DIR || '/data/documents';
 const apiLimiter=rateLimit({windowMs:15*60*1000,limit:600,standardHeaders:'draft-8',legacyHeaders:false,message:{error:'Muitas solicitações. Tente novamente em alguns minutos.'}});
 const rsvpLimiter=rateLimit({windowMs:15*60*1000,limit:30,standardHeaders:'draft-8',legacyHeaders:false,message:{error:'Muitas tentativas. Aguarde alguns minutos e tente novamente.'}});
+const loginLimiter=rateLimit({windowMs:15*60*1000,limit:10,standardHeaders:'draft-8',legacyHeaders:false,message:{error:'Muitas tentativas de login. Aguarde alguns minutos e tente novamente.'}});
 
 async function requireAccess(req,res,next){
-  if(!authClient)return res.status(503).json({error:'Autenticação não configurada.'});
-  if(!allowedEmails.size)return res.status(503).json({error:'A lista de contas autorizadas não foi configurada.'});
   const token=String(req.get('authorization')||'').match(/^Bearer\s+(.+)$/i)?.[1];
   if(!token)return res.status(401).json({error:'Entre para acessar este espaço.'});
   try{
-    const {data,error}=await authClient.auth.getClaims(token);
-    const claims=data?.claims;
-    if(error||!claims?.sub)return res.status(401).json({error:'Sua sessão expirou. Entre novamente.'});
-    const email=String(claims.email||'').trim().toLowerCase();
-    if(!email||!allowedEmails.has(email))return res.status(403).json({error:'Esta conta não está autorizada a acessar o espaço.'});
-    req.authUser={id:claims.sub,email};
+    const tokenHash=hashSessionToken(token);
+    const {rows}=await pool.query(`SELECT u.id,u.email,s.token_hash AS "tokenHash"
+      FROM app_sessions s JOIN app_users u ON u.id=s.user_id
+      WHERE s.token_hash=$1 AND s.expires_at>now()`,[tokenHash]);
+    if(!rows.length)return res.status(401).json({error:'Sua sessão expirou. Entre novamente.'});
+    req.authUser={id:rows[0].id,email:rows[0].email};
+    req.authSessionHash=rows[0].tokenHash;
     next();
   }catch{
-    res.status(401).json({error:'Não foi possível validar sua sessão.'});
+    res.status(503).json({error:'Não foi possível validar sua sessão.'});
   }
+}
+
+function isLoopbackHost(hostname){
+  return ['localhost','127.0.0.1','::1'].includes(String(hostname||'').replace(/^\[|\]$/g,'').toLowerCase());
+}
+
+async function createSession(user){
+  const token=randomBytes(32).toString('base64url');
+  const days=Math.min(30,Math.max(1,Number(process.env.AUTH_SESSION_DAYS)||7));
+  const expiresAt=new Date(Date.now()+days*24*60*60*1000);
+  await pool.query('DELETE FROM app_sessions WHERE expires_at<=now()');
+  await pool.query('INSERT INTO app_sessions (token_hash,user_id,expires_at) VALUES ($1,$2,$3)',[hashSessionToken(token),user.id,expiresAt]);
+  return {token,expiresAt:expiresAt.toISOString(),user:{email:user.email}};
 }
 
 app.use('/api',(req,res,next)=>{
   res.setHeader('Cache-Control','no-store');
   const publicHealth=req.method==='GET'&&req.path==='/health';
+  const publicAuthStatus=req.method==='GET'&&req.path==='/auth/status';
+  const publicLogin=req.method==='POST'&&req.path==='/auth/login';
+  const publicAuthSetup=req.method==='POST'&&req.path==='/auth/setup';
   const publicRsvp=/^\/rsvp\/[^/]+\/?$/.test(req.path)&&['GET','PATCH'].includes(req.method);
-  if(publicHealth||publicRsvp)return next();
+  if(publicHealth||publicAuthStatus||publicLogin||publicAuthSetup||publicRsvp)return next();
   apiLimiter(req,res,()=>requireAccess(req,res,next));
 });
 
@@ -136,18 +149,38 @@ CREATE TABLE IF NOT EXISTS decisions (
   options jsonb NOT NULL DEFAULT '[]'::jsonb, chosen_option integer,
   created_at timestamptz NOT NULL DEFAULT now()
 );
+CREATE TABLE IF NOT EXISTS app_users (
+  id bigserial PRIMARY KEY, email text NOT NULL UNIQUE, password_hash text NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS app_sessions (
+  token_hash text PRIMARY KEY, user_id bigint NOT NULL REFERENCES app_users(id) ON DELETE CASCADE,
+  expires_at timestamptz NOT NULL, created_at timestamptz NOT NULL DEFAULT now()
+);
 `;
 
 async function initialize() {
   if(!['local','supabase'].includes(storageDriver))throw new Error('STORAGE_DRIVER deve ser local ou supabase.');
   if(storageDriver==='supabase'&&(!storageClient||!storageBucket))throw new Error('Configure SUPABASE_URL, SUPABASE_SECRET_KEY e SUPABASE_STORAGE_BUCKET para usar o armazenamento privado.');
   if(process.env.NODE_ENV==='production'){
-    if(!process.env.DATABASE_URL||!authClient||!allowedEmails.size)throw new Error('Produção exige DATABASE_URL, autenticação Supabase e AUTH_ALLOWED_EMAILS.');
+    if(!process.env.DATABASE_URL)throw new Error('Produção exige DATABASE_URL.');
     if(storageDriver!=='supabase'||!storageClient)throw new Error('Produção exige armazenamento Supabase privado.');
     if(!process.env.CORS_ORIGINS||[...allowedOrigins].some(origin=>!origin.startsWith('https://')))throw new Error('Produção exige CORS_ORIGINS com origens HTTPS explícitas.');
     if(!supabaseUrl.startsWith('https://'))throw new Error('SUPABASE_URL deve usar HTTPS em produção.');
   }
   await pool.query(schema);
+  await pool.query('ALTER TABLE app_users ENABLE ROW LEVEL SECURITY; ALTER TABLE app_sessions ENABLE ROW LEVEL SECURITY');
+  const {rows:[userCount]}=await pool.query('SELECT count(*)::int AS count FROM app_users');
+  if(userCount.count===0){
+    const email=process.env.INITIAL_ADMIN_EMAIL;
+    const password=process.env.INITIAL_ADMIN_PASSWORD;
+    if(process.env.NODE_ENV==='production'&&(!email||!password))throw new Error('Produção exige INITIAL_ADMIN_EMAIL e INITIAL_ADMIN_PASSWORD na primeira inicialização da conta.');
+    if(email||password){
+      if(!email||!password)throw new Error('Configure INITIAL_ADMIN_EMAIL e INITIAL_ADMIN_PASSWORD juntos.');
+      await createUser(pool,email,password);
+      console.log(`Conta inicial criada para ${normalizeEmail(email)}.`);
+    }
+  }
   await pool.query(`ALTER TABLE settings ALTER COLUMN wedding_date DROP NOT NULL;
     ALTER TABLE settings ALTER COLUMN wedding_date DROP DEFAULT;
     ALTER TABLE settings ALTER COLUMN budget SET DEFAULT 0;
@@ -178,7 +211,7 @@ async function initialize() {
     ALTER TABLE vendors ADD COLUMN IF NOT EXISTS first_payment_date date;
     ALTER TABLE payments ADD COLUMN IF NOT EXISTS source text NOT NULL DEFAULT 'manual';
     ALTER TABLE documents ADD COLUMN IF NOT EXISTS storage_provider text NOT NULL DEFAULT 'local'`);
-  for(const table of ['settings','tasks','tables_plan','guests','expenses','vendors','wedding_timeline','payments','documents','decisions'])
+  for(const table of ['settings','tasks','tables_plan','guests','expenses','vendors','wedding_timeline','payments','documents','decisions','app_users','app_sessions'])
     await pool.query(`ALTER TABLE ${table} ENABLE ROW LEVEL SECURITY`);
   await pool.query(`DO $$
     DECLARE current_role text;
@@ -238,7 +271,49 @@ app.get('/api/health', async (_req,res) => {
   catch { res.status(503).json({ error: 'Banco de dados indisponível' }); }
 });
 
-app.get('/api/session',(req,res)=>res.json({email:req.authUser.email}));
+app.get('/api/auth/status',async(_req,res,next)=>{
+  try{
+    const {rows:[row]}=await pool.query('SELECT EXISTS(SELECT 1 FROM app_users) AS configured');
+    res.json({configured:row.configured,canSetup:localFirstUserSetup&&isLoopbackHost(_req.hostname)&&!row.configured});
+  }catch(error){next(error)}
+});
+
+app.post('/api/auth/setup',loginLimiter,async(req,res,next)=>{
+  if(!localFirstUserSetup||!isLoopbackHost(req.hostname))return res.status(404).json({error:'Configuração inicial indisponível.'});
+  const email=normalizeEmail(req.body?.email);
+  const password=typeof req.body?.password==='string'?req.body.password:'';
+  try{validateAccount(email,password)}catch(error){return res.status(400).json({error:error.message})}
+  const client=await pool.connect();
+  try{
+    await client.query('BEGIN');
+    await client.query("SELECT pg_advisory_xact_lock(hashtext('laco-initial-user'))");
+    const {rows:[row]}=await client.query('SELECT EXISTS(SELECT 1 FROM app_users) AS configured');
+    if(row.configured){await client.query('ROLLBACK');return res.status(409).json({error:'A conta inicial já foi criada.'})}
+    const user=await createUser(client,email,password);
+    await client.query('COMMIT');
+    res.status(201).json(await createSession(user));
+  }catch(error){
+    await client.query('ROLLBACK').catch(()=>{});
+    next(error);
+  }finally{client.release()}
+});
+
+app.post('/api/auth/login',loginLimiter,async(req,res,next)=>{
+  const email=normalizeEmail(req.body?.email);
+  const password=typeof req.body?.password==='string'?req.body.password:'';
+  try{
+    const {rows:[user]}=await pool.query('SELECT id,email,password_hash FROM app_users WHERE email=$1',[email]);
+    const valid=await verifyPassword(password.slice(0,128),user?.password_hash||DUMMY_PASSWORD_HASH);
+    if(!user||password.length<12||password.length>128||!valid)return res.status(401).json({error:'E-mail ou senha incorretos.'});
+    res.json(await createSession(user));
+  }catch(error){next(error)}
+});
+
+app.get('/api/auth/session',(req,res)=>res.json({email:req.authUser.email}));
+app.post('/api/auth/logout',async(req,res,next)=>{
+  try{await pool.query('DELETE FROM app_sessions WHERE token_hash=$1',[req.authSessionHash]);res.status(204).end()}
+  catch(error){next(error)}
+});
 
 app.get('/api/bootstrap', async (_req,res,next) => {
   try {

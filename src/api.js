@@ -1,36 +1,53 @@
-import { createClient } from '@supabase/supabase-js';
-
 const apiOrigin = String(import.meta.env.VITE_API_URL || '').replace(/\/+$/, '');
-const supabaseUrl = String(import.meta.env.VITE_SUPABASE_URL || '').trim();
-const supabaseKey = String(import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY || '').trim();
-
-export const supabase = supabaseUrl && supabaseKey
-  ? createClient(supabaseUrl, supabaseKey, {
-      auth: {
-        autoRefreshToken: true,
-        detectSessionInUrl: true,
-        persistSession: true,
-        storage: window.sessionStorage,
-      },
-    })
-  : null;
+const sessionKey = 'laco.auth.session';
 
 export const apiUrl = path => `${apiOrigin}/api${path}`;
-
-export async function authenticatedFetch(path, options = {}) {
-  if (!supabase) throw new Error('O acesso seguro ainda não foi configurado.');
-  const { data, error } = await supabase.auth.getSession();
-  if (error || !data.session?.access_token) throw new Error('Entre novamente para continuar.');
-
-  const headers = new Headers(options.headers || {});
-  headers.set('Authorization', `Bearer ${data.session.access_token}`);
-  const response = await fetch(apiUrl(path), { ...options, headers });
-  if (response.status === 401) await supabase.auth.signOut({ scope: 'local' });
-  return response;
-}
+export const getSessionToken = () => window.sessionStorage.getItem(sessionKey);
+const clearSession = () => window.sessionStorage.removeItem(sessionKey);
 
 export async function publicApiFetch(path, options = {}) {
   return fetch(apiUrl(path), options);
+}
+
+export async function signIn(email, password) {
+  return sendCredentials('/auth/login', { email, password });
+}
+
+export async function createFirstUser(email, password) {
+  return sendCredentials('/auth/setup', { email, password });
+}
+
+async function sendCredentials(path, credentials) {
+  const response = await publicApiFetch(path, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(credentials),
+  });
+  const payload = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(payload.error || 'Não foi possível entrar.');
+  window.sessionStorage.setItem(sessionKey, payload.token);
+  return payload.user;
+}
+
+export async function authenticatedFetch(path, options = {}) {
+  const token = getSessionToken();
+  if (!token) throw new Error('Entre novamente para continuar.');
+  const headers = new Headers(options.headers || {});
+  headers.set('Authorization', `Bearer ${token}`);
+  const response = await fetch(apiUrl(path), { ...options, headers });
+  if (response.status === 401) {
+    clearSession();
+    window.dispatchEvent(new Event('laco:auth-expired'));
+  }
+  return response;
+}
+
+export async function signOut() {
+  try {
+    if (getSessionToken()) await authenticatedFetch('/auth/logout', { method: 'POST' });
+  } finally {
+    clearSession();
+  }
 }
 
 export async function api(path, options = {}) {

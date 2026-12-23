@@ -1,45 +1,32 @@
 # Laço — organizador de casamento
 
-Aplicação web com React + Vite, API Node.js/Express e PostgreSQL, executada com Docker Compose.
+Aplicação web com React + Vite, API Node.js/Express e PostgreSQL, executada com Docker Compose. O login é implementado no app e não precisa de projeto Supabase.
 
-## Iniciar
+## Iniciar localmente
 
-1. Instale e abra o Docker Desktop.
-2. No terminal, entre na pasta `outputs` deste projeto e execute:
+1. Execute `docker compose up --build -d`.
+2. Abra [http://localhost:5173](http://localhost:5173).
+3. No primeiro acesso local, crie a conta de vocês. Essa tela aparece uma única vez, só pelo endereço local. Use uma senha com pelo menos 12 caracteres.
 
-   ```sh
-   docker compose up --build
-   ```
+Depois da criação, a tela passa a ser de login normal. A senha é armazenada como hash scrypt no PostgreSQL; sessões aleatórias ficam no banco como hashes e expiram após sete dias por padrão.
 
-3. Abra [http://localhost:5173](http://localhost:5173). A API fica em [http://localhost:3001/api/health](http://localhost:3001/api/health).
+Para cadastrar uma segunda pessoa, execute `docker compose exec api npm run user:create`; o terminal oculta a senha enquanto é digitada. O volume `postgres_data` mantém os registros. As portas ficam vinculadas a `127.0.0.1`.
 
-Na primeira inicialização, o banco cria as tabelas e configurações neutras. O volume `postgres_data` mantém os dados quando os contêineres são reiniciados. Local e hospedado usam o mesmo login Supabase; sem configurar o projeto Supabase, as telas privadas ficam bloqueadas. Para parar a aplicação, use `Ctrl+C`; depois, `docker compose down`. Para apagar também o banco, use `docker compose down -v`.
+Para parar, use `docker compose down`. Para apagar também o banco, use `docker compose down -v`.
 
 ## Serviços
 
-- `web`: frontend React/Vite em `localhost:5173`, ligado apenas ao computador local.
+- `web`: frontend React/Vite em `localhost:5173`.
 - `api`: API Express em `localhost:3001`.
 - `db`: PostgreSQL 17, acessível apenas pela rede interna do Compose.
 
-Para testar o login local com o mesmo fluxo da hospedagem:
+## Acesso e arquivos
 
-1. Copie `.env.example` para `.env`.
-2. Preencha `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY` e `AUTH_ALLOWED_EMAILS`. Crie as contas autorizadas no painel Supabase. Com `STORAGE_DRIVER=local`, deixe `SUPABASE_SECRET_KEY` vazia; o banco de casamento e os documentos continuam nos volumes Docker locais.
-3. Execute `docker compose up --build -d` e abra [http://localhost:5173](http://localhost:5173).
-
-O frontend envia as credenciais ao Supabase Auth e a API Node valida a sessão, tanto local quanto hospedada. A chave secreta só é necessária no backend quando usar o Storage privado do Supabase. O arquivo `.env` não deve ser commitado.
-
-## Funcionalidades
-
-- Painel com contagem regressiva e visão geral.
-- Agenda de tarefas, conclusão, busca e filtros.
-- Lista de convidados, confirmação de presença e restrições alimentares.
-- Orçamento, despesas e valores pagos.
-- Mesas e distribuição de convidados confirmados.
-- Cadastro e situação de fornecedores.
-- Dados persistidos no PostgreSQL.
-- Acesso por e-mail/senha com validação da sessão na API e lista de contas autorizadas.
+- Planejamento e documentos exigem sessão válida.
+- Não há cadastro público. A criação da primeira conta local fica disponível uma vez e apenas em localhost; na hospedagem, a primeira conta vem de variáveis protegidas do backend.
+- Local e hospedado usam o mesmo fluxo de login; cada ambiente armazena contas no próprio PostgreSQL.
 - Convites RSVP individuais continuam públicos por token aleatório, com limite de tentativas.
-- Documentos em bucket privado do Supabase ou volume Docker local.
+- Documentos podem ficar no volume Docker local. Supabase Storage é opcional e serve apenas para arquivos na nuvem.
+- Dados do casamento e arquivos enviados não fazem parte do Git.
 
-O planejamento é um único espaço compartilhado entre as contas autorizadas. Para hospedagem, consulte [DEPLOYMENT.md](DEPLOYMENT.md). Dados do banco e arquivos enviados nunca fazem parte do Git.
+Para preparar a hospedagem, consulte [DEPLOYMENT.md](DEPLOYMENT.md).
