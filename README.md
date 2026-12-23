@@ -24,6 +24,8 @@ Para parar, use `docker compose down`. Para apagar também o banco, use `docker 
 
 - Planejamento e documentos exigem sessão válida.
 - Não há cadastro público. A criação da primeira conta local fica disponível uma vez e apenas em localhost; na hospedagem, a primeira conta vem de variáveis protegidas do backend.
+- Administradores gerenciam pessoas pela seção “Usuários e perfis”: podem criar contas, editar nomes e perfis, redefinir senhas e desativar ou reativar acessos.
+- Os perfis são Administrador (gerencia acessos e edita), Organizador (edita o planejamento) e Visualizador (somente leitura). A API aplica as permissões em cada solicitação.
 - Local e hospedado usam o mesmo fluxo de login; cada ambiente armazena contas no próprio PostgreSQL.
 - Convites RSVP individuais continuam públicos por token aleatório, com limite de tentativas.
 - Documentos podem ficar no volume Docker local. Supabase Storage é opcional e serve apenas para arquivos na nuvem.

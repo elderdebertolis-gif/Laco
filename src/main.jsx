@@ -10,12 +10,14 @@ import './auth.css';
 import { AuthGate } from './auth.jsx';
 import { api } from './api.js';
 import { DecisionsPage, DocumentsPage, PaymentsPanel, RsvpPage, TimelinePage } from './planning.jsx';
+import { UsersPage } from './users.jsx';
 
 const money = value => Number(value || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL', maximumFractionDigits: 0 });
 const formatDate = value => new Date(`${String(value).slice(0,10)}T12:00:00`).toLocaleDateString('pt-BR', { day:'2-digit', month:'short', year:'numeric' });
 const today = () => new Date().toISOString().slice(0,10);
 const taskPhases = ['De 10 a 12 meses','De 7 a 9 meses','De 4 a 6 meses','De 2 a 3 meses','Último mês','2 Semanas','Última semana','Último dia','Depois do casamento'];
 const taskCategories = ['Planejamento','Orçamento','Convidados','Cerimônia','Recepção','Fotografia e vídeo','Música','Convites','Lua de mel','Trajes e acessórios','Trâmites de casamento','Flores e decoração','Detalhes do casamento','Alianças','Lista de presentes','Transporte','Beleza e saúde','Fornecedores'];
+const profileLabels={admin:'Administrador',organizer:'Organizador',viewer:'Visualizador'};
 const providerCategories = ['Assessoria e cerimonialista','Espaço da cerimônia ou recepção','Buffet, bolo e doces','Celebrante','Fotografia e vídeo','Música','Flores e decoração','Convites','Lua de mel','Trajes e acessórios','Alianças','Transporte','Beleza e saúde','Lembrancinhas','Hospedagem','Outros'];
 const budgetCategories = [...new Set([...providerCategories,'Cartório e documentação','Bolo e doces','Presentes e lembranças'])];
 const phaseMonthsBefore = {'De 10 a 12 meses':10,'De 7 a 9 meses':7,'De 4 a 6 meses':4,'De 2 a 3 meses':2};
@@ -33,7 +35,7 @@ const phaseDateLabel = (phase,eventDate) => {
   const prefix=phase==='Depois do casamento'?'Depois de ':'Antes de ';
   return `${prefix}${date.toLocaleDateString('pt-BR',{month:'long',year:'numeric',timeZone:'UTC'})}`;
 };
-function App({onSignOut}){
+function App({onSignOut,signedInUser}){
   const [data,setData]=useState(null),[view,setView]=useState('dashboard'),[modal,setModal]=useState(null),[toast,setToast]=useState(''),[error,setError]=useState(''),[busy,setBusy]=useState(false),[mobileMenu,setMobileMenu]=useState(false),[providerTask,setProviderTask]=useState(null),[providerPickerTask,setProviderPickerTask]=useState(null),[editingRecord,setEditingRecord]=useState(null);
   const [taskSearch,setTaskSearch]=useState(''),[taskFilter,setTaskFilter]=useState('all'),[taskPhaseFilter,setTaskPhaseFilter]=useState('all'),[taskCategoryFilter,setTaskCategoryFilter]=useState('all'),[guestSearch,setGuestSearch]=useState(''),[guestFilter,setGuestFilter]=useState('all');
   const [settingsEdit,setSettingsEdit]=useState(null);
@@ -63,6 +65,7 @@ function App({onSignOut}){
   const orderedTaskGroups=taskPhases.map(phase=>({phase,tasks:filteredTasks.filter(t=>t.phase===phase)})).filter(group=>group.tasks.length);
   const downloadTasks=()=>{const rows=[['Tarefa','Categoria','Prazo','Data','Status','Essencial'],...tasks.map(t=>[t.title,t.category,t.phase,t.date||'',t.done?'Completa':'Pendente',t.essential?'Sim':'Não'])];const csv='\uFEFF'+rows.map(row=>row.map(value=>`"${String(value).replaceAll('"','""')}"`).join(';')).join('\r\n');const link=document.createElement('a');link.href=URL.createObjectURL(new Blob([csv],{type:'text/csv;charset=utf-8'}));link.download='agenda-de-tarefas.csv';link.click();URL.revokeObjectURL(link.href)};
   const nav=[['dashboard','Visão geral',LayoutDashboard],['tasks','Agenda de tarefas',ListChecks],['guests','Convidados',Users],['budget','Orçamento',Wallet],['tables','Mesas',Armchair],['timeline','Roteiro do dia',Clock3],['decisions','Decisões',GitBranch],['documents','Documentos',FileText]];
+  if(signedInUser?.role==='admin')nav.push(['users','Usuários e perfis',Users]);
   const add=(type)=>setModal(type);
   const editRecord=(type,record)=>{setProviderTask(null);setEditingRecord({type,record});setModal(type)};
   const createProviderForTask=task=>{setEditingRecord(null);setProviderTask(task);setModal('vendor')};
@@ -90,7 +93,7 @@ function App({onSignOut}){
   const changeGuest=(g,patch)=>mutate(`/guests/${g.id}`,'PATCH',patch);
 
   if(!data&&!error)return <div className="loading"><div className="brand-mark">laço<i>✦</i></div><p>Preparando o espaço de vocês…</p></div>;
-  return <div className="app-shell">
+  return <div className={`app-shell ${signedInUser?.role==='viewer'?'viewer-mode':''}`}>
     <aside className={`sidebar ${mobileMenu?'open':''}`}>
       <a className="brand" href="#inicio" onClick={e=>{e.preventDefault();go('dashboard')}}><span>laço</span><i>✦</i></a>
       <nav aria-label="Navegação principal"><p className="nav-label">PLANEJAMENTO</p>
@@ -98,10 +101,11 @@ function App({onSignOut}){
         <p className="nav-label">PARCEIROS</p><button className={`nav-item ${view==='vendors'?'active':''}`} onClick={()=>go('vendors')}><Store size={17}/>Fornecedores</button>
       </nav>
       <div className="sidebar-tip"><span>✦</span><div><strong>Dica do dia</strong><p>Reserve os fornecedores mais disputados com antecedência.</p></div></div>
-      <div className="profile"><div className="avatar"><Heart size={15}/></div><div><strong>Seu casamento</strong><small>Planejamento</small></div></div>
+      <div className="profile"><div className="avatar"><Heart size={15}/></div><div><strong>{signedInUser?.name||signedInUser?.email||'Seu casamento'}</strong><small>{profileLabels[signedInUser?.role]||'Planejamento'}</small></div></div>
     </aside>
     <main>
-      <header className="topbar"><button className="menu-btn" onClick={()=>setMobileMenu(!mobileMenu)} aria-label="Abrir menu"><Menu/></button><div className="event-chip"><Heart size={17}/><div><small>DATA DO CASAMENTO</small><strong>{weddingDate?weddingDate.toLocaleDateString('pt-BR',{day:'numeric',month:'long',year:'numeric'}):'Defina a data'}</strong></div><button onClick={()=>setSettingsEdit('date')}>Editar</button></div><div className="top-actions"><button aria-label="Ajuda"><CircleHelp size={18}/><span>Ajuda</span></button>{onSignOut&&<button onClick={onSignOut} aria-label="Sair da conta" title="Sair da conta"><LogOut size={18}/><span>Sair</span></button>}</div></header>
+      <header className="topbar"><button className="menu-btn" onClick={()=>setMobileMenu(!mobileMenu)} aria-label="Abrir menu"><Menu/></button><div className="event-chip"><Heart size={17}/><div><small>DATA DO CASAMENTO</small><strong>{weddingDate?weddingDate.toLocaleDateString('pt-BR',{day:'numeric',month:'long',year:'numeric'}):'Defina a data'}</strong></div>{signedInUser?.role!=='viewer'&&<button onClick={()=>setSettingsEdit('date')}>Editar</button>}</div><div className="top-actions"><button aria-label="Ajuda"><CircleHelp size={18}/><span>Ajuda</span></button>{onSignOut&&<button onClick={onSignOut} aria-label="Sair da conta" title="Sair da conta"><LogOut size={18}/><span>Sair</span></button>}</div></header>
+      {signedInUser?.role==='viewer'&&<div className="viewer-banner">Seu perfil permite consultar as informações, mas não editar o planejamento.</div>}
       {error&&<div className="error-banner"><span>{error}</span><button onClick={refresh}>Tentar novamente</button><button aria-label="Fechar aviso" onClick={()=>setError('')}><X size={16}/></button></div>}
       <div className="content">
         {view==='dashboard'&&<>
@@ -161,6 +165,7 @@ function App({onSignOut}){
 
         {view==='timeline'&&<TimelinePage events={timeline} vendors={vendors} onAdd={()=>add('timeline')} onEdit={event=>editRecord('timeline',event)} onDelete={remove}/>}
         {view==='documents'&&<DocumentsPage documents={documents} vendors={vendors} tasks={tasks} expenses={expenses} refresh={refresh} notify={notify} onDelete={remove}/>}
+        {view==='users'&&signedInUser?.role==='admin'&&<UsersPage currentUser={signedInUser} notify={notify}/>}
         {view==='decisions'&&<DecisionsPage decisions={decisions} vendors={vendors} mutate={mutate} remove={remove}/>}
         {view==='tables'&&<><PageHead eyebrow="MAPA DO SALÃO" title={<>Organizador de <em>mesas</em></>} subtitle="Distribua os convidados confirmados pelo salão." action="Adicionar mesa" onAction={()=>add('table')}/><div className="seating-layout"><aside><h3>Convidados sem mesa</h3><p>Escolha uma mesa para acomodar cada pessoa confirmada.</p>{guests.filter(g=>g.status==='confirmed'&&!g.tableId).map(g=><div className="guest-seat" key={g.id}><span>{g.name}{g.plusOneName&&` + ${g.plusOneName}`}</span><select aria-label={`Mesa de ${g.name}`} value="" onChange={e=>changeGuest(g,{tableId:Number(e.target.value)})}><option value="" disabled>Escolher mesa</option>{tables.map(t=>{const occupancy=guests.filter(x=>Number(x.tableId)===Number(t.id)).reduce((sum,x)=>sum+(x.status==='confirmed'&&x.plusOneName?2:1),0);return <option key={t.id} value={t.id} disabled={occupancy>=t.seats}>{t.name} ({occupancy}/{t.seats}){occupancy>=t.seats?' · cheia':''}</option>})}</select></div>)}{guests.filter(g=>g.status==='confirmed'&&!g.tableId).length===0&&<Empty>Todos estão acomodados.</Empty>}</aside><div className="floor">{tables.map(t=>{const placed=guests.filter(g=>Number(g.tableId)===Number(t.id));const occupancy=placed.reduce((sum,g)=>sum+(g.status==='confirmed'&&g.plusOneName?2:1),0);return <article className="table-card" key={t.id}><div><strong>{t.name}</strong><span>{occupancy} de {t.seats} lugares</span><div className="seated-list">{placed.map(g=><button key={g.id} title="Remover desta mesa" onClick={()=>changeGuest(g,{tableId:null})}>{g.name.split(' ')[0]}{g.plusOneName?` + ${g.plusOneName.split(' ')[0]}`:''} ×</button>)}</div><button className="small-delete" onClick={()=>remove('tables',t.id)}>Excluir mesa</button></div></article>})}{!tables.length&&<Empty>Adicione mesas para começar a distribuir os convidados.</Empty>}</div></div></>}
 

@@ -13,8 +13,8 @@ export async function signIn(email, password) {
   return sendCredentials('/auth/login', { email, password });
 }
 
-export async function createFirstUser(email, password) {
-  return sendCredentials('/auth/setup', { email, password });
+export async function createFirstUser(name, email, password) {
+  return sendCredentials('/auth/setup', { name, email, password });
 }
 
 async function sendCredentials(path, credentials) {

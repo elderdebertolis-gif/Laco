@@ -8,6 +8,7 @@ A aplicação usa React/Vite, API Node.js e PostgreSQL. O login é próprio do a
 - Em produção, configure `INITIAL_ADMIN_EMAIL` e `INITIAL_ADMIN_PASSWORD` como segredos do backend antes do primeiro início de um banco vazio. Remova a senha do ambiente após a criação.
 - Senhas usam scrypt. Sessões são tokens aleatórios guardados como hash no PostgreSQL, expiram após sete dias por padrão e são revogadas no logout.
 - Não há cadastro público. Para adicionar uma conta depois, execute `npm run user:create` em um terminal interativo dentro do contêiner da API.
+- Perfis disponíveis: `admin`, `organizer` e `viewer`. A gestão no app é exclusiva de administradores; a API também bloqueia alterações para visualizadores.
 - Para usar as mesmas credenciais nos dois ambientes, crie o mesmo e-mail e senha em cada banco. Os dados do casamento continuam em cada banco até você migrá-los.
 
 ## API Node

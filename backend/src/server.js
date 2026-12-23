@@ -7,7 +7,7 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import { mkdir, unlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { CHECKLIST_VERSION, DEFAULT_WEDDING_TASKS, checklistDueDate } from './wedding-checklist.js';
-import { createUser, DUMMY_PASSWORD_HASH, hashSessionToken, normalizeEmail, validateAccount, verifyPassword } from './auth.js';
+import { createUser, DUMMY_PASSWORD_HASH, hashPassword, hashSessionToken, normalizeEmail, USER_ROLES, validateAccount, verifyPassword } from './auth.js';
 
 const { Pool } = pg;
 const pool = new Pool({ connectionString: process.env.DATABASE_URL });
@@ -46,12 +46,13 @@ async function requireAccess(req,res,next){
   if(!token)return res.status(401).json({error:'Entre para acessar este espaço.'});
   try{
     const tokenHash=hashSessionToken(token);
-    const {rows}=await pool.query(`SELECT u.id,u.email,s.token_hash AS "tokenHash"
+    const {rows}=await pool.query(`SELECT u.id,u.email,u.display_name AS name,u.role,s.token_hash AS "tokenHash"
       FROM app_sessions s JOIN app_users u ON u.id=s.user_id
-      WHERE s.token_hash=$1 AND s.expires_at>now()`,[tokenHash]);
+      WHERE s.token_hash=$1 AND s.expires_at>now() AND u.is_active=true`,[tokenHash]);
     if(!rows.length)return res.status(401).json({error:'Sua sessão expirou. Entre novamente.'});
-    req.authUser={id:rows[0].id,email:rows[0].email};
+    req.authUser={id:rows[0].id,email:rows[0].email,name:rows[0].name,role:rows[0].role};
     req.authSessionHash=rows[0].tokenHash;
+    if(req.authUser.role==='viewer'&&req.method!=='GET'&&req.path!='/auth/logout')return res.status(403).json({error:'Este perfil tem acesso somente para visualização.'});
     next();
   }catch{
     res.status(503).json({error:'Não foi possível validar sua sessão.'});
@@ -68,7 +69,12 @@ async function createSession(user){
   const expiresAt=new Date(Date.now()+days*24*60*60*1000);
   await pool.query('DELETE FROM app_sessions WHERE expires_at<=now()');
   await pool.query('INSERT INTO app_sessions (token_hash,user_id,expires_at) VALUES ($1,$2,$3)',[hashSessionToken(token),user.id,expiresAt]);
-  return {token,expiresAt:expiresAt.toISOString(),user:{email:user.email}};
+  return {token,expiresAt:expiresAt.toISOString(),user:{id:user.id,email:user.email,name:user.name,role:user.role}};
+}
+
+function requireAdmin(req,res,next){
+  if(req.authUser?.role!=='admin')return res.status(403).json({error:'Somente administradores podem gerenciar usuários.'});
+  next();
 }
 
 app.use('/api',(req,res,next)=>{
@@ -151,6 +157,8 @@ CREATE TABLE IF NOT EXISTS decisions (
 );
 CREATE TABLE IF NOT EXISTS app_users (
   id bigserial PRIMARY KEY, email text NOT NULL UNIQUE, password_hash text NOT NULL,
+  display_name text NOT NULL DEFAULT '', role text NOT NULL DEFAULT 'organizer' CHECK(role IN ('admin','organizer','viewer')),
+  is_active boolean NOT NULL DEFAULT true,
   created_at timestamptz NOT NULL DEFAULT now()
 );
 CREATE TABLE IF NOT EXISTS app_sessions (
@@ -169,6 +177,17 @@ async function initialize() {
     if(!supabaseUrl.startsWith('https://'))throw new Error('SUPABASE_URL deve usar HTTPS em produção.');
   }
   await pool.query(schema);
+  await pool.query(`ALTER TABLE app_users ADD COLUMN IF NOT EXISTS display_name text NOT NULL DEFAULT '';
+    ALTER TABLE app_users ADD COLUMN IF NOT EXISTS role text NOT NULL DEFAULT 'organizer';
+    ALTER TABLE app_users ADD COLUMN IF NOT EXISTS is_active boolean NOT NULL DEFAULT true;
+    DO $$ BEGIN
+      IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname='app_users_role_check') THEN
+        ALTER TABLE app_users ADD CONSTRAINT app_users_role_check CHECK(role IN ('admin','organizer','viewer'));
+      END IF;
+    END $$`);
+  await pool.query(`UPDATE app_users SET role='admin'
+    WHERE id=(SELECT id FROM app_users WHERE is_active=true AND role='organizer' ORDER BY created_at,id LIMIT 1)
+      AND NOT EXISTS(SELECT 1 FROM app_users WHERE role='admin' AND is_active=true)`);
   await pool.query('ALTER TABLE app_users ENABLE ROW LEVEL SECURITY; ALTER TABLE app_sessions ENABLE ROW LEVEL SECURITY');
   const {rows:[userCount]}=await pool.query('SELECT count(*)::int AS count FROM app_users');
   if(userCount.count===0){
@@ -177,7 +196,7 @@ async function initialize() {
     if(process.env.NODE_ENV==='production'&&(!email||!password))throw new Error('Produção exige INITIAL_ADMIN_EMAIL e INITIAL_ADMIN_PASSWORD na primeira inicialização da conta.');
     if(email||password){
       if(!email||!password)throw new Error('Configure INITIAL_ADMIN_EMAIL e INITIAL_ADMIN_PASSWORD juntos.');
-      await createUser(pool,email,password);
+      await createUser(pool,email,password,{name:process.env.INITIAL_ADMIN_NAME||'',role:'admin'});
       console.log(`Conta inicial criada para ${normalizeEmail(email)}.`);
     }
   }
@@ -282,14 +301,16 @@ app.post('/api/auth/setup',loginLimiter,async(req,res,next)=>{
   if(!localFirstUserSetup||!isLoopbackHost(req.hostname))return res.status(404).json({error:'Configuração inicial indisponível.'});
   const email=normalizeEmail(req.body?.email);
   const password=typeof req.body?.password==='string'?req.body.password:'';
+  const name=String(req.body?.name||'').trim();
   try{validateAccount(email,password)}catch(error){return res.status(400).json({error:error.message})}
+  if(name.length>100)return res.status(400).json({error:'O nome deve ter até 100 caracteres.'});
   const client=await pool.connect();
   try{
     await client.query('BEGIN');
     await client.query("SELECT pg_advisory_xact_lock(hashtext('laco-initial-user'))");
     const {rows:[row]}=await client.query('SELECT EXISTS(SELECT 1 FROM app_users) AS configured');
     if(row.configured){await client.query('ROLLBACK');return res.status(409).json({error:'A conta inicial já foi criada.'})}
-    const user=await createUser(client,email,password);
+    const user=await createUser(client,email,password,{name,role:'admin'});
     await client.query('COMMIT');
     res.status(201).json(await createSession(user));
   }catch(error){
@@ -302,17 +323,97 @@ app.post('/api/auth/login',loginLimiter,async(req,res,next)=>{
   const email=normalizeEmail(req.body?.email);
   const password=typeof req.body?.password==='string'?req.body.password:'';
   try{
-    const {rows:[user]}=await pool.query('SELECT id,email,password_hash FROM app_users WHERE email=$1',[email]);
+    const {rows:[user]}=await pool.query('SELECT id,email,password_hash,display_name AS name,role,is_active FROM app_users WHERE email=$1',[email]);
     const valid=await verifyPassword(password.slice(0,128),user?.password_hash||DUMMY_PASSWORD_HASH);
-    if(!user||password.length<12||password.length>128||!valid)return res.status(401).json({error:'E-mail ou senha incorretos.'});
+    if(!user||!user.is_active||password.length<12||password.length>128||!valid)return res.status(401).json({error:'E-mail ou senha incorretos.'});
     res.json(await createSession(user));
   }catch(error){next(error)}
 });
 
-app.get('/api/auth/session',(req,res)=>res.json({email:req.authUser.email}));
+app.get('/api/auth/session',(req,res)=>res.json(req.authUser));
 app.post('/api/auth/logout',async(req,res,next)=>{
   try{await pool.query('DELETE FROM app_sessions WHERE token_hash=$1',[req.authSessionHash]);res.status(204).end()}
   catch(error){next(error)}
+});
+
+app.get('/api/users',requireAdmin,async(_req,res,next)=>{
+  try{
+    const {rows}=await pool.query('SELECT id,email,display_name AS name,role,is_active AS active,created_at AS "createdAt" FROM app_users ORDER BY created_at,id');
+    res.json(rows);
+  }catch(error){next(error)}
+});
+
+app.post('/api/users',requireAdmin,async(req,res,next)=>{
+  const name=String(req.body?.name||'').trim();
+  const email=normalizeEmail(req.body?.email);
+  const password=typeof req.body?.password==='string'?req.body.password:'';
+  const role=String(req.body?.role||'organizer');
+  try{validateAccount(email,password)}catch(error){return res.status(400).json({error:error.message})}
+  if(name.length>100)return res.status(400).json({error:'O nome deve ter até 100 caracteres.'});
+  if(!USER_ROLES.includes(role))return res.status(400).json({error:'Escolha um perfil válido.'});
+  try{
+    const user=await createUser(pool,email,password,{name,role});
+    res.status(201).json(user);
+  }catch(error){
+    if(error.message==='Já existe uma conta com esse e-mail.')return res.status(409).json({error:error.message});
+    next(error);
+  }
+});
+
+app.patch('/api/users/:id',requireAdmin,async(req,res,next)=>{
+  const id=Number(req.params.id);
+  if(!Number.isSafeInteger(id)||id<1)return res.status(400).json({error:'Usuário inválido.'});
+  const hasName=req.body?.name!==undefined,hasRole=req.body?.role!==undefined,hasActive=req.body?.active!==undefined;
+  if(!hasName&&!hasRole&&!hasActive)return res.status(400).json({error:'Nenhuma alteração enviada.'});
+  const name=hasName?String(req.body.name||'').trim():undefined;
+  const role=hasRole?String(req.body.role):undefined;
+  const active=hasActive?req.body.active:undefined;
+  if(hasName&&name.length>100)return res.status(400).json({error:'O nome deve ter até 100 caracteres.'});
+  if(hasRole&&!USER_ROLES.includes(role))return res.status(400).json({error:'Escolha um perfil válido.'});
+  if(hasActive&&typeof active!=='boolean')return res.status(400).json({error:'Status de acesso inválido.'});
+  const client=await pool.connect();
+  try{
+    await client.query('BEGIN');
+    await client.query("SELECT pg_advisory_xact_lock(hashtext('laco-admin-integrity'))");
+    const {rows:[target]}=await client.query('SELECT id,role,is_active FROM app_users WHERE id=$1 FOR UPDATE',[id]);
+    if(!target){await client.query('ROLLBACK');return res.status(404).json({error:'Usuário não encontrado.'})}
+    if(id===Number(req.authUser.id)&&((hasRole&&role!==target.role)||(hasActive&&!active))){
+      await client.query('ROLLBACK');
+      return res.status(409).json({error:'Use outra conta de administrador para alterar seu próprio perfil ou acesso.'});
+    }
+    const willLoseAdmin=target.role==='admin'&&target.is_active&&((hasRole&&role!=='admin')||(hasActive&&!active));
+    if(willLoseAdmin){
+      const {rows:[admins]}=await client.query("SELECT count(*)::int AS count FROM app_users WHERE role='admin' AND is_active=true AND id<>$1",[id]);
+      if(admins.count===0){await client.query('ROLLBACK');return res.status(409).json({error:'Mantenha pelo menos um administrador ativo.'})}
+    }
+    const fields=[],values=[];
+    if(hasName){values.push(name);fields.push(`display_name=$${values.length}`)}
+    if(hasRole){values.push(role);fields.push(`role=$${values.length}`)}
+    if(hasActive){values.push(active);fields.push(`is_active=$${values.length}`)}
+    values.push(id);
+    const {rows:[updated]}=await client.query(`UPDATE app_users SET ${fields.join(',')} WHERE id=$${values.length} RETURNING id,email,display_name AS name,role,is_active AS active,created_at AS "createdAt"`,values);
+    if(hasActive&&!active)await client.query('DELETE FROM app_sessions WHERE user_id=$1',[id]);
+    await client.query('COMMIT');
+    res.json(updated);
+  }catch(error){
+    await client.query('ROLLBACK').catch(()=>{});
+    next(error);
+  }finally{client.release()}
+});
+
+app.post('/api/users/:id/password',requireAdmin,async(req,res,next)=>{
+  const id=Number(req.params.id);
+  const password=typeof req.body?.password==='string'?req.body.password:'';
+  if(!Number.isSafeInteger(id)||id<1)return res.status(400).json({error:'Usuário inválido.'});
+  if(id===Number(req.authUser.id))return res.status(409).json({error:'Para trocar sua senha, saia e redefina o acesso com outro administrador.'});
+  if(password.length<12||password.length>128)return res.status(400).json({error:'A senha precisa ter entre 12 e 128 caracteres.'});
+  try{
+    const passwordHash=await hashPassword(password);
+    const {rowCount}=await pool.query('UPDATE app_users SET password_hash=$1 WHERE id=$2',[passwordHash,id]);
+    if(!rowCount)return res.status(404).json({error:'Usuário não encontrado.'});
+    await pool.query('DELETE FROM app_sessions WHERE user_id=$1',[id]);
+    res.status(204).end();
+  }catch(error){next(error)}
 });
 
 app.get('/api/bootstrap', async (_req,res,next) => {

@@ -31,9 +31,11 @@ function prompt(label, hidden = false) {
 }
 
 try {
+  const name = await prompt('Nome da pessoa: ');
   const email = await prompt('E-mail da conta: ');
   const password = await prompt('Senha (12 a 128 caracteres, não será exibida): ', true);
-  const user = await createUser(pool, email, password);
+  const role = (await prompt('Perfil (admin/organizer/viewer; padrão organizer): ')) || 'organizer';
+  const user = await createUser(pool, email, password, { name, role });
   process.stdout.write(`Conta criada: ${user.email}\n`);
 } catch (error) {
   process.stderr.write(`${error.message}\n`);

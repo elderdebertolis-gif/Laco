@@ -46,6 +46,7 @@ function LoginForm({ message = '', onLogin }) {
 }
 
 function FirstUserForm({ onCreated }) {
+  const [name,setName]=useState('');
   const [email,setEmail]=useState('');
   const [password,setPassword]=useState('');
   const [confirm,setConfirm]=useState('');
@@ -56,14 +57,15 @@ function FirstUserForm({ onCreated }) {
     setError('');
     if(password!==confirm){setError('As senhas não conferem.');return}
     setBusy(true);
-    try{onCreated(await createFirstUser(email.trim(),password))}
+    try{onCreated(await createFirstUser(name.trim(),email.trim(),password))}
     catch(reason){setError(reason.message||'Não foi possível criar a conta.')}
     finally{setBusy(false)}
   };
   return <AuthCard eyebrow="PRIMEIRO ACESSO LOCAL" title="Crie a conta de vocês" icon={LockKeyhole}>
-    <p className="auth-description">Esta configuração aparece somente uma vez e apenas neste computador. Depois, use esta conta na tela de login.</p>
+    <p className="auth-description">Esta configuração aparece somente uma vez e apenas neste computador. O primeiro usuário recebe perfil de administrador.</p>
     {error&&<p className="auth-message" role="alert">{error}</p>}
     <form className="auth-form" onSubmit={submit}>
+      <label>Nome<input value={name} onChange={event=>setName(event.target.value)} maxLength={100} required/></label>
       <label>E-mail<input type="email" autoComplete="username" value={email} onChange={event=>setEmail(event.target.value)} required/></label>
       <label>Senha<input type="password" autoComplete="new-password" value={password} onChange={event=>setPassword(event.target.value)} minLength={12} maxLength={128} required/><small className="auth-hint">Use pelo menos 12 caracteres.</small></label>
       <label>Repita a senha<input type="password" autoComplete="new-password" value={confirm} onChange={event=>setConfirm(event.target.value)} minLength={12} maxLength={128} required/></label>
