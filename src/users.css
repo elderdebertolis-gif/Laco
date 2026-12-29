@@ -22,9 +22,16 @@
 .access-actions,.access-form-actions{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
 .access-actions .danger-action{color:#a44d4d}
 .access-actions button:disabled{opacity:.4;cursor:not-allowed}
-.access-modal{width:min(540px,calc(100vw - 28px));max-height:90vh;overflow:auto}
-.access-modal form{display:grid;gap:12px}
-.access-form-actions{justify-content:flex-end;margin-top:6px}
+.access-modal{width:min(540px,calc(100vw - 28px));max-height:90vh;display:flex;flex-direction:column;overflow:hidden}
+.access-modal form{display:grid;gap:16px;min-height:0;max-height:none;overflow-y:auto;padding:4px 4px 2px 0}
+.access-modal .field{display:grid;gap:6px;min-width:0;margin:0}
+.access-modal .field>span{display:block;color:var(--ink);font:600 13px "DM Sans",sans-serif}
+.access-modal .field input,.access-modal .field select,.access-modal .field textarea{display:block;width:100%;min-width:0;box-sizing:border-box;border:1px solid var(--border);border-radius:8px;background:#fff;color:var(--ink);padding:10px 12px;font:400 14px/1.5 "DM Sans",sans-serif}
+.access-modal .field input,.access-modal .field select{min-height:42px}
+.access-modal .field textarea{min-height:88px;resize:vertical}
+.access-modal .field input:focus,.access-modal .field select:focus,.access-modal .field textarea:focus{outline:2px solid var(--sage);outline-offset:1px}
+.access-modal .field small{color:var(--muted);font-size:11px}
+.access-form-actions{justify-content:flex-end;position:sticky;bottom:0;background:#fff;padding:10px 0 2px;margin-top:0}
 .access-check{display:flex;align-items:center;gap:8px;font-size:13px;color:var(--ink)}
 .access-check input,.permission-row input{accent-color:var(--sage);width:16px;height:16px}
 .permission-grid{border:1px solid var(--border);border-radius:9px;padding:12px}
