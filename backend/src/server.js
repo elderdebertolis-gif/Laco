@@ -57,7 +57,7 @@ async function requireAccess(req,res,next){
     if(!rows.length)return res.status(401).json({error:'Sua sessão expirou. Entre novamente.'});
     req.authUser={id:rows[0].id,email:rows[0].email,name:rows[0].name,role:rows[0].role,profileName:rows[0].profileName,permissions:rows[0].permissions};
     req.authSessionHash=rows[0].tokenHash;
-    const area={tasks:'tasks',guests:'guests',vendors:'finance',expenses:'finance',payments:'finance',tables:'tables',timeline:'timeline',decisions:'decisions',documents:'documents'}[req.path.split('/')[1]];
+    const area={tasks:'tasks',guests:'guests',vendors:'finance',expenses:'finance',payments:'finance','payment-plans':'finance',tables:'tables',timeline:'timeline',decisions:'decisions',documents:'documents'}[req.path.split('/')[1]];
     if(area&&!can(req.authUser,`${area}.${req.method==='GET'?'read':'write'}`))return res.status(403).json({error:'Seu perfil não tem permissão para esta operação.'});
     if(req.path==='/settings'&&req.method==='PATCH'){
       const body=req.body||{};
@@ -454,6 +454,12 @@ function splitInstallments(value,count){
   return Array.from({length:count},(_,index)=>(base+(index<extra?1:0))/100);
 }
 async function replaceVendorPlan(client,vendor){
+  const custom=await client.query("SELECT 1 FROM payments WHERE vendor_id=$1 AND source='custom-plan' LIMIT 1",[vendor.id]);
+  if(custom.rowCount){
+    const {rows:[sum]}=await client.query('SELECT COALESCE(SUM(amount),0) AS total FROM payments WHERE vendor_id=$1 AND paid_at IS NULL',[vendor.id]);
+    if(Math.round(Number(sum.total)*100)>Math.round((Number(vendor.contractAmount)-Number(vendor.paidAmount))*100))throw Object.assign(new Error('O saldo não cobre as parcelas personalizadas. Ajuste o plano primeiro.'),{status:400});
+    return;
+  }
   await client.query(`DELETE FROM payments WHERE vendor_id=$1 AND source='vendor-plan' AND paid_at IS NULL`,[vendor.id]);
   if(!vendor.firstPaymentDate)return;
   const installmentCount=Number(vendor.installmentCount||1);
@@ -548,6 +554,46 @@ app.patch('/api/rsvp/:token',rsvpLimiter,async(req,res,next)=>{
     if(!result.rowCount)return res.status(404).json({error:'Este convite não foi encontrado.'});
     res.json(result.rows[0]);
   }catch(error){next(error)}
+});
+
+app.patch('/api/payment-plans/:type/:id',async(req,res,next)=>{
+  const {type,id}=req.params, items=req.body?.installments;
+  const config={vendor:['vendors','vendor_id','contract_amount','paid_amount'],expense:['expenses','expense_id','amount','paid']}[type];
+  const invalid=message=>res.status(400).json({error:message});
+  if(!config||!/^\d+$/.test(id)||!Array.isArray(items)||items.length>60)return invalid('Plano de parcelas inválido.');
+  const normalized=[];
+  for(const item of items){
+    const amount=Number(item?.amount),date=String(item?.dueDate||'');
+    if(!Number.isFinite(amount)||amount<=0||amount>9999999999.99||Math.abs(amount*100-Math.round(amount*100))>0.00001||
+      !/^\d{4}-\d{2}-\d{2}$/.test(date)||Number.isNaN(Date.parse(date+'T00:00:00Z'))||
+      new Date(date+'T00:00:00Z').toISOString().slice(0,10)!==date)return invalid('Informe valores positivos com até duas casas e vencimentos válidos.');
+    normalized.push({id:item.id==null?null:String(item.id),amount:Math.round(amount*100)/100,date,description:String(item.description||'').trim().slice(0,180)});
+  }
+  const ids=normalized.filter(p=>p.id!==null).map(p=>p.id);
+  if(new Set(ids).size!==ids.length)return invalid('Há parcelas duplicadas.');
+  const [table,owner,totalColumn,paidColumn]=config,client=await pool.connect();
+  try{
+    await client.query('BEGIN');
+    const existing=await client.query(`SELECT id,paid_at FROM payments WHERE ${owner}=$1 FOR UPDATE`,[id]);
+    const target=await client.query(`SELECT ${totalColumn} AS total,${paidColumn} AS paid FROM ${table} WHERE id=$1 FOR UPDATE`,[id]);
+    if(!target.rowCount){await client.query('ROLLBACK');return res.status(404).json({error:'Contrato ou despesa não encontrado.'})}
+    const latest=await client.query(`SELECT id FROM payments WHERE ${owner}=$1`,[id]);
+    if(latest.rowCount!==existing.rowCount||latest.rows.some(p=>!existing.rows.some(old=>old.id===p.id))){
+      await client.query('ROLLBACK');return res.status(409).json({error:'O plano foi alterado. Atualize a página e tente novamente.'});
+    }
+    const pending=new Set(existing.rows.filter(p=>!p.paid_at).map(p=>String(p.id)));
+    if(ids.some(id=>!pending.has(id))){await client.query('ROLLBACK');return res.status(409).json({error:'Uma parcela foi alterada ou já foi paga. Atualize a página.'})}
+    const available=Math.round(Number(target.rows[0].total)*100)-Math.round(Number(target.rows[0].paid)*100);
+    const sum=normalized.reduce((n,p)=>n+Math.round(p.amount*100),0);
+    if(sum>available){await client.query('ROLLBACK');return invalid('A soma das parcelas supera o saldo a pagar.')}
+    for(const old of pending)if(!ids.includes(old))await client.query('DELETE FROM payments WHERE id=$1',[old]);
+    for(let i=0;i<normalized.length;i++){
+      const p=normalized[i],description=p.description||`Parcela ${i+1}/${normalized.length}`;
+      if(p.id)await client.query("UPDATE payments SET amount=$1,due_date=$2,description=$3,source='custom-plan' WHERE id=$4",[p.amount,p.date,description,p.id]);
+      else await client.query(`INSERT INTO payments (${owner},amount,due_date,description,source) VALUES ($1,$2,$3,$4,'custom-plan')`,[id,p.amount,p.date,description]);
+    }
+    await client.query('COMMIT');res.json({ok:true});
+  }catch(error){await client.query('ROLLBACK');next(error)}finally{client.release()}
 });
 
 app.post('/api/payments',async(req,res,next)=>{

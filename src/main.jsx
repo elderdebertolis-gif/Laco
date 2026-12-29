@@ -11,9 +11,11 @@ import { AuthGate } from './auth.jsx';
 import { api } from './api.js';
 import { DecisionsPage, DocumentsPage, PaymentsPanel, RsvpPage, TimelinePage } from './planning.jsx';
 import { UsersPage } from './users.jsx';
+import { PaymentPlanModal } from './finance-plan.jsx';
+import './finance-plan.css';
 import './responsive.css';
 
-const money = value => Number(value || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL', maximumFractionDigits: 0 });
+const money = value => Number(value || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL', maximumFractionDigits: 2 });
 const formatDate = value => new Date(`${String(value).slice(0,10)}T12:00:00`).toLocaleDateString('pt-BR', { day:'2-digit', month:'short', year:'numeric' });
 const today = () => new Date().toISOString().slice(0,10);
 const taskPhases = ['De 10 a 12 meses','De 7 a 9 meses','De 4 a 6 meses','De 2 a 3 meses','Último mês','2 Semanas','Última semana','Último dia','Depois do casamento'];
@@ -37,6 +39,7 @@ const phaseDateLabel = (phase,eventDate) => {
   return `${prefix}${date.toLocaleDateString('pt-BR',{month:'long',year:'numeric',timeZone:'UTC'})}`;
 };
 function App({onSignOut,signedInUser}){
+  const [planOpen,setPlanOpen]=useState(false);
   const [data,setData]=useState(null),[view,setView]=useState('dashboard'),[modal,setModal]=useState(null),[toast,setToast]=useState(''),[error,setError]=useState(''),[busy,setBusy]=useState(false),[mobileMenu,setMobileMenu]=useState(false),[providerTask,setProviderTask]=useState(null),[providerPickerTask,setProviderPickerTask]=useState(null),[editingRecord,setEditingRecord]=useState(null);
   const [taskSearch,setTaskSearch]=useState(''),[taskFilter,setTaskFilter]=useState('all'),[taskPhaseFilter,setTaskPhaseFilter]=useState('all'),[taskCategoryFilter,setTaskCategoryFilter]=useState('all'),[guestSearch,setGuestSearch]=useState(''),[guestFilter,setGuestFilter]=useState('all');
   const [settingsEdit,setSettingsEdit]=useState(null);
@@ -180,6 +183,7 @@ function App({onSignOut,signedInUser}){
             <article className="budget-stat balance-card"><div className="budget-stat-top"><span>FALTA PAGAR</span><i><CalendarClock size={17}/></i></div><strong>{money(dueTotal)}</strong><small>Saldo de contratos e despesas</small></article>
           </section>
           <section className="budget-usage"><div><strong><CircleDollarSign size={16}/> Uso do orçamento</strong><span>{money(contractedTotal)} de {money(settings.budget)}</span></div><div className="bar"><i style={{width:`${Math.min(100,contractedTotal/Math.max(1,Number(settings.budget))*100)}%`}}/></div><small>{money(Number(settings.budget)-contractedTotal)} disponíveis no limite definido</small></section>
+          {has('finance.write')&&<div className="plan-toolbar"><button className="primary" onClick={()=>setPlanOpen(true)}><CreditCard size={16}/> Gerenciar parcelas</button></div>}
           <PaymentsPanel payments={payments} onAdd={()=>add('payment')} onPaid={payment=>mutate(`/payments/${payment.id}`,'PATCH',{paid:true})} onDelete={payment=>remove('payments',payment.id)}/>
           {negotiatingVendors.length>0&&<section className="budget-proposals"><header><div><h2>Fornecedores em negociação</h2><p>Confirme a contratação para incluir o contrato no total e na categoria correspondente.</p></div><div className="proposal-summary"><strong>{money(negotiationTotal)}</strong><small>{negotiatingVendors.length} {negotiatingVendors.length===1?'proposta':'propostas'}</small></div></header><div className="proposal-list">{negotiatingVendors.map(v=><article className="proposal-row" key={v.id}><div className="proposal-ident"><strong>{v.name}</strong><span>{v.category}{v.linkedTasks>0?` · ${v.linkedTasks} tarefa${v.linkedTasks===1?'':'s'} vinculada${v.linkedTasks===1?'':'s'}`:''}</span></div><div className="proposal-value"><span>Contrato</span><strong>{money(v.contractAmount)}</strong></div><div className="proposal-value"><span>Pago</span><strong>{money(v.paidAmount)}</strong></div><div className="proposal-value proposal-balance"><span>Falta pagar</span><strong>{money(Math.max(0,Number(v.contractAmount||0)-Number(v.paidAmount||0)))}</strong></div><button className="proposal-confirm" onClick={()=>mutate(`/vendors/${v.id}`,'PATCH',{status:'Contratado'})}>Confirmar contratação</button><button className="budget-edit" onClick={()=>editRecord('vendor',v)}>Editar</button></article>)}</div></section>}
           <div className="budget-section-heading"><div><h2>Contratos e despesas</h2><p>Valores organizados por categoria, incluindo fornecedores vinculados às tarefas.</p></div><button onClick={()=>{setProviderTask(null);setEditingRecord(null);setModal('vendor')}}><Plus size={15}/>Cadastrar fornecedor</button></div>
@@ -197,6 +201,7 @@ function App({onSignOut,signedInUser}){
       </div>
       {busy&&data&&<div className="sync-indicator">Salvando…</div>}
     </main>
+    {planOpen&&<PaymentPlanModal vendors={vendors} expenses={expenses} payments={payments} close={()=>setPlanOpen(false)} onSaved={async()=>{await refresh();setPlanOpen(false);notify('Parcelas salvas')}}/>}
     {modal&&<Modal type={modal} settings={settings} vendors={vendors} expenses={expenses} initialValues={editingRecord?.type===modal?editingRecord.record:providerTask?{category:providerTask.providerCategory}:undefined} close={()=>{setModal(null);setProviderTask(null);setProviderPickerTask(null);setEditingRecord(null)}} submit={saveModal}/>}
     {settingsEdit&&<Modal type={settingsEdit} settings={settings} vendors={vendors} expenses={expenses} close={()=>setSettingsEdit(null)} submit={async(_type,values)=>mutate('/settings','PATCH',{[settingsEdit==='date'?'weddingDate':'budget']:settingsEdit==='date'?values.weddingDate:Number(values.budget)})}/>}
     <div className={`toast ${toast?'show':''}`}>{toast}</div>
@@ -217,7 +222,7 @@ function Modal({type,settings={},vendors=[],expenses=[],initialValues={},close,s
     <section className="modal" role="dialog" aria-modal="true">
       <button className="modal-close" onClick={close} aria-label="Fechar"><X size={20}/></button>
       <p className="eyebrow">{config.eyebrow}</p><h2>{config.title}</h2>
-      {type==='vendor'&&<p className="modal-hint">Informe forma, número de parcelas e a primeira data. Com saldo disponível, as parcelas serão criadas no fluxo de pagamentos do orçamento.</p>}
+      {type==='vendor'&&<p className="modal-hint">Informe a forma de pagamento e a primeira data para gerar parcelas mensais. No orçamento, use Gerenciar parcelas para editar cada valor e vencimento.</p>}
       {type==='payment'&&<p className="modal-hint">{payableVendorOptions.length||expenseOptions.length?'A parcela não pode ultrapassar o saldo restante do contrato ou da despesa.':'Não há contratos ou despesas com saldo pendente para agendar.'}</p>}
       <form onSubmit={e=>{e.preventDefault();submit(type,Object.fromEntries(new FormData(e.currentTarget)))}}>
         {config.fields.map(([name,label,kind,options])=><div className="field" key={name}>
