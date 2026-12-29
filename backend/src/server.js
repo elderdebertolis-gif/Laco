@@ -574,7 +574,7 @@ app.patch('/api/payment-plans/:type/:id',async(req,res,next)=>{
   const [table,owner,totalColumn,paidColumn]=config,client=await pool.connect();
   try{
     await client.query('BEGIN');
-    const existing=await client.query(`SELECT id,paid_at FROM payments WHERE ${owner}=$1 FOR UPDATE`,[id]);
+    const existing=await client.query(`SELECT id,paid_at,amount FROM payments WHERE ${owner}=$1 FOR UPDATE`,[id]);
     const target=await client.query(`SELECT ${totalColumn} AS total,${paidColumn} AS paid FROM ${table} WHERE id=$1 FOR UPDATE`,[id]);
     if(!target.rowCount){await client.query('ROLLBACK');return res.status(404).json({error:'Contrato ou despesa não encontrado.'})}
     const latest=await client.query(`SELECT id FROM payments WHERE ${owner}=$1`,[id]);
@@ -583,7 +583,18 @@ app.patch('/api/payment-plans/:type/:id',async(req,res,next)=>{
     }
     const pending=new Set(existing.rows.filter(p=>!p.paid_at).map(p=>String(p.id)));
     if(ids.some(id=>!pending.has(id))){await client.query('ROLLBACK');return res.status(409).json({error:'Uma parcela foi alterada ou já foi paga. Atualize a página.'})}
-    const available=Math.round(Number(target.rows[0].total)*100)-Math.round(Number(target.rows[0].paid)*100);
+    let totalCents=Math.round(Number(target.rows[0].total)*100),paidCents=Math.round(Number(target.rows[0].paid)*100);
+    const financials=req.body?.financials;
+    if(financials&&type==='vendor'){
+      const asCents=value=>{const n=Number(value);return Number.isFinite(n)&&n>=0&&n<=9999999999.99&&Math.abs(n*100-Math.round(n*100))<0.00001?Math.round(n*100):null};
+      const contract=asCents(financials.total),opening=asCents(financials.openingPaid);
+      const recorded=existing.rows.filter(p=>p.paid_at).reduce((n,p)=>n+Math.round(Number(p.amount)*100),0);
+      if(contract===null||opening===null||opening+recorded>contract){
+        await client.query('ROLLBACK');return invalid('Revise o valor do contrato e os pagamentos anteriores.');
+      }
+      totalCents=contract;paidCents=opening+recorded;
+    }
+    const available=totalCents-paidCents;
     const sum=normalized.reduce((n,p)=>n+Math.round(p.amount*100),0);
     if(sum>available){await client.query('ROLLBACK');return invalid('A soma das parcelas supera o saldo a pagar.')}
     for(const old of pending)if(!ids.includes(old))await client.query('DELETE FROM payments WHERE id=$1',[old]);
@@ -592,6 +603,9 @@ app.patch('/api/payment-plans/:type/:id',async(req,res,next)=>{
       if(p.id)await client.query("UPDATE payments SET amount=$1,due_date=$2,description=$3,source='custom-plan' WHERE id=$4",[p.amount,p.date,description,p.id]);
       else await client.query(`INSERT INTO payments (${owner},amount,due_date,description,source) VALUES ($1,$2,$3,$4,'custom-plan')`,[id,p.amount,p.date,description]);
     }
+    if(financials&&type==='vendor')await client.query(
+      'UPDATE vendors SET contract_amount=$1,paid_amount=$2,payment_method=$3,payment_notes=$4 WHERE id=$5',
+      [totalCents/100,paidCents/100,String(financials.method||'A combinar').slice(0,80),String(financials.notes||'').slice(0,1000),id]);
     await client.query('COMMIT');res.json({ok:true});
   }catch(error){await client.query('ROLLBACK');next(error)}finally{client.release()}
 });
