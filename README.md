@@ -14,6 +14,17 @@ Para cadastrar uma segunda pessoa, execute `docker compose exec api npm run user
 
 Para parar, use `docker compose down`. Para apagar também o banco, use `docker compose down -v`.
 
+## Acessar pelo celular na rede local
+
+1. Conecte o celular à mesma rede do computador.
+2. Copie `.env.lan.example` para `.env.lan` e informe o IPv4 do computador em `LAN_IP`.
+3. Execute `docker compose --env-file .env.lan -f docker-compose.yml -f docker-compose.lan.yml up --build -d web-lan`.
+4. Abra `http://IP_DO_COMPUTADOR:5173` no celular e entre com sua conta.
+
+Se houver um arquivo `.env` com outras configurações, inclua também `--env-file .env` antes de `--env-file .env.lan`. Para encerrar o acesso pela rede, execute `docker compose --env-file .env.lan -f docker-compose.yml -f docker-compose.lan.yml stop web-lan` e depois `docker compose up -d api`.
+
+O acesso local usa HTTP. Use apenas em uma rede de confiança. Para acesso pela internet ou em redes públicas, configure hospedagem com HTTPS. O firewall do computador precisa permitir a conexão TCP à porta 5173 na rede local.
+
 ## Serviços
 
 - `web`: frontend React/Vite em `localhost:5173`.

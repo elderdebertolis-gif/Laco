@@ -1,0 +1,14 @@
+services:
+  api:
+    environment:
+      CORS_ORIGINS: "http://localhost:5173,http://127.0.0.1:5173,http://${LAN_IP:?Defina LAN_IP em .env.lan}:5173"
+
+  web-lan:
+    build:
+      context: .
+      dockerfile: Dockerfile.lan
+    ports:
+      - "${LAN_IP:?Defina LAN_IP em .env.lan}:5173:5173"
+    depends_on:
+      - api
+    restart: unless-stopped
