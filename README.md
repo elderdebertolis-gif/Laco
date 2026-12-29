@@ -44,4 +44,4 @@ O acesso local usa HTTP. Use apenas em uma rede de confiança. Para acesso pela 
 - Documentos podem ficar no volume Docker local. Supabase Storage é opcional e serve apenas para arquivos na nuvem.
 - Dados do casamento e arquivos enviados não fazem parte do Git.
 
-Para preparar a hospedagem, consulte [DEPLOYMENT.md](DEPLOYMENT.md).
+Para hospedar a aplicação inteira na Oracle Cloud, consulte [ORACLE.md](ORACLE.md). O Compose de produção é separado do ambiente local.

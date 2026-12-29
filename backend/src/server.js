@@ -4,7 +4,8 @@ import { createClient } from '@supabase/supabase-js';
 import helmet from 'helmet';
 import { rateLimit } from 'express-rate-limit';
 import { randomBytes, randomUUID } from 'node:crypto';
-import { mkdir, unlink, writeFile } from 'node:fs/promises';
+import { access, mkdir, unlink, writeFile } from 'node:fs/promises';
+import { constants as fsConstants } from 'node:fs';
 import path from 'node:path';
 import { CHECKLIST_VERSION, DEFAULT_WEDDING_TASKS, checklistDueDate } from './wedding-checklist.js';
 import { createUser, DUMMY_PASSWORD_HASH, hashPassword, hashSessionToken, normalizeEmail, validateAccount, verifyPassword } from './auth.js';
@@ -190,9 +191,13 @@ async function initialize() {
   if(storageDriver==='supabase'&&(!storageClient||!storageBucket))throw new Error('Configure SUPABASE_URL, SUPABASE_SECRET_KEY e SUPABASE_STORAGE_BUCKET para usar o armazenamento privado.');
   if(process.env.NODE_ENV==='production'){
     if(!process.env.DATABASE_URL)throw new Error('Produção exige DATABASE_URL.');
-    if(storageDriver!=='supabase'||!storageClient)throw new Error('Produção exige armazenamento Supabase privado.');
+    if(storageDriver==='local'&&!path.isAbsolute(documentsDir))throw new Error('DOCUMENTS_DIR deve ser um caminho absoluto em produção.');
     if(!process.env.CORS_ORIGINS||[...allowedOrigins].some(origin=>!origin.startsWith('https://')))throw new Error('Produção exige CORS_ORIGINS com origens HTTPS explícitas.');
-    if(!supabaseUrl.startsWith('https://'))throw new Error('SUPABASE_URL deve usar HTTPS em produção.');
+    if(storageDriver==='supabase'&&!supabaseUrl.startsWith('https://'))throw new Error('SUPABASE_URL deve usar HTTPS em produção.');
+  }
+  if(storageDriver==='local'){
+    await mkdir(documentsDir,{recursive:true});
+    await access(documentsDir,fsConstants.R_OK|fsConstants.W_OK);
   }
   await pool.query(schema);
   await pool.query(`ALTER TABLE app_users ADD COLUMN IF NOT EXISTS display_name text NOT NULL DEFAULT '';
@@ -221,7 +226,7 @@ async function initialize() {
   const {rows:[userCount]}=await pool.query('SELECT count(*)::int AS count FROM app_users');
   if(userCount.count===0){
     const password=process.env.INITIAL_ADMIN_PASSWORD;
-    const email=process.env.INITIAL_ADMIN_EMAIL||(password?defaultAdminEmail:'');
+    const email=process.env.INITIAL_ADMIN_EMAIL||(password&&process.env.NODE_ENV!=='production'?defaultAdminEmail:'');
     if(process.env.NODE_ENV==='production'&&(!email||!password))throw new Error('Produção exige INITIAL_ADMIN_EMAIL e INITIAL_ADMIN_PASSWORD na primeira inicialização da conta.');
     if(password){
       await createUser(pool,email,password,{name:process.env.INITIAL_ADMIN_NAME||defaultAdminName,role:'admin'});

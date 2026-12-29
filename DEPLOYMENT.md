@@ -1,5 +1,7 @@
 # Preparar a hospedagem
 
+Para hospedar frontend, API, PostgreSQL e documentos no mesmo servidor Oracle, siga [ORACLE.md](ORACLE.md). O armazenamento local em volume Docker é suportado em produção.
+
 A aplicação usa React/Vite, API Node.js e PostgreSQL. O login é próprio do app e não depende de Supabase Auth nem de outro projeto de autenticação. Nenhuma publicação ou migração dos dados locais foi feita.
 
 ## Contas e sessões
@@ -23,12 +25,12 @@ Hospede a pasta `backend` como Docker e configure:
 | `INITIAL_ADMIN_PASSWORD` | Senha inicial; remova depois da criação |
 | `CORS_ORIGINS` | Origem HTTPS exata do frontend |
 | `TRUST_PROXY` | `1` quando o host estiver atrás de proxy |
-| `STORAGE_DRIVER` | `supabase` para documentos persistentes na hospedagem |
+| `STORAGE_DRIVER` | `local` com volume persistente na VM, ou `supabase` com Storage privado |
 | `SUPABASE_URL` | URL do projeto, somente para Storage de documentos |
 | `SUPABASE_SECRET_KEY` | Chave secreta, somente no backend e somente para Storage |
 | `SUPABASE_STORAGE_BUCKET` | Bucket privado, `wedding-documents` |
 
-O login não precisa de Supabase. O armazenamento local de documentos funciona no Docker; em um host com disco efêmero, configure um armazenamento privado persistente antes de guardar contratos e comprovantes. O provider em nuvem implementado atualmente é Supabase Storage.
+O login não precisa de Supabase. Na Oracle, os documentos ficam em um volume Docker persistente. Em um host com disco efêmero, configure um armazenamento privado persistente antes de guardar contratos e comprovantes.
 
 ## Frontend
 
