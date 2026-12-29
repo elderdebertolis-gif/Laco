@@ -5,7 +5,6 @@ const scrypt = promisify(scryptCallback);
 const KEY_LENGTH = 64;
 const SCRYPT_OPTIONS = { N: 32768, r: 8, p: 1, maxmem: 64 * 1024 * 1024 };
 export const DUMMY_PASSWORD_HASH = `scrypt$32768$8$1$${'00'.repeat(16)}$${'00'.repeat(KEY_LENGTH)}`;
-export const USER_ROLES = ['admin','organizer','viewer'];
 
 export function normalizeEmail(email) {
   return String(email || '').trim().toLowerCase();
@@ -36,7 +35,8 @@ export async function verifyPassword(password, encoded) {
 
 export async function createUser(pool, email, password, { name = '', role = 'organizer' } = {}) {
   validateAccount(email, password);
-  if (!USER_ROLES.includes(role)) throw new Error('Perfil inválido.');
+  const profile=await pool.query('SELECT id FROM app_profiles WHERE id=$1',[role]);
+  if (!profile.rowCount) throw new Error('Perfil inválido.');
   const displayName=String(name||'').trim().slice(0,100)||normalizeEmail(email).split('@')[0];
   const passwordHash = await hashPassword(password);
   const { rows } = await pool.query(

@@ -7,7 +7,9 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import { mkdir, unlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { CHECKLIST_VERSION, DEFAULT_WEDDING_TASKS, checklistDueDate } from './wedding-checklist.js';
-import { createUser, DUMMY_PASSWORD_HASH, hashPassword, hashSessionToken, normalizeEmail, USER_ROLES, validateAccount, verifyPassword } from './auth.js';
+import { createUser, DUMMY_PASSWORD_HASH, hashPassword, hashSessionToken, normalizeEmail, validateAccount, verifyPassword } from './auth.js';
+import { can, DEFAULT_PROFILES } from './profiles.js';
+import { createAccessRouter } from './access-routes.js';
 
 const { Pool } = pg;
 const pool = new Pool({ connectionString: process.env.DATABASE_URL });
@@ -48,13 +50,21 @@ async function requireAccess(req,res,next){
   if(!token)return res.status(401).json({error:'Entre para acessar este espaço.'});
   try{
     const tokenHash=hashSessionToken(token);
-    const {rows}=await pool.query(`SELECT u.id,u.email,u.display_name AS name,u.role,s.token_hash AS "tokenHash"
-      FROM app_sessions s JOIN app_users u ON u.id=s.user_id
+    const {rows}=await pool.query(`SELECT u.id,u.email,u.display_name AS name,u.role,p.name AS "profileName",p.permissions,s.token_hash AS "tokenHash"
+      FROM app_sessions s JOIN app_users u ON u.id=s.user_id JOIN app_profiles p ON p.id=u.role
       WHERE s.token_hash=$1 AND s.expires_at>now() AND u.is_active=true`,[tokenHash]);
     if(!rows.length)return res.status(401).json({error:'Sua sessão expirou. Entre novamente.'});
-    req.authUser={id:rows[0].id,email:rows[0].email,name:rows[0].name,role:rows[0].role};
+    req.authUser={id:rows[0].id,email:rows[0].email,name:rows[0].name,role:rows[0].role,profileName:rows[0].profileName,permissions:rows[0].permissions};
     req.authSessionHash=rows[0].tokenHash;
-    if(req.authUser.role==='viewer'&&req.method!=='GET'&&req.path!='/auth/logout')return res.status(403).json({error:'Este perfil tem acesso somente para visualização.'});
+    const area={tasks:'tasks',guests:'guests',vendors:'finance',expenses:'finance',payments:'finance',tables:'tables',timeline:'timeline',decisions:'decisions',documents:'documents'}[req.path.split('/')[1]];
+    if(area&&!can(req.authUser,`${area}.${req.method==='GET'?'read':'write'}`))return res.status(403).json({error:'Seu perfil não tem permissão para esta operação.'});
+    if(req.path==='/settings'&&req.method==='PATCH'){
+      const body=req.body||{};
+      if((body.budget!==undefined&&!can(req.authUser,'finance.write'))||
+        ((body.weddingDate!==undefined||body.coupleName!==undefined)&&!can(req.authUser,'settings.write')))
+        return res.status(403).json({error:'Seu perfil não pode alterar estas configurações.'});
+    }
+    if(/^\/tasks\/[^/]+\/provider\/?$/.test(req.path)&&!can(req.authUser,'finance.write'))return res.status(403).json({error:'Seu perfil não pode cadastrar fornecedores.'});
     next();
   }catch{
     res.status(503).json({error:'Não foi possível validar sua sessão.'});
@@ -71,11 +81,12 @@ async function createSession(user){
   const expiresAt=new Date(Date.now()+days*24*60*60*1000);
   await pool.query('DELETE FROM app_sessions WHERE expires_at<=now()');
   await pool.query('INSERT INTO app_sessions (token_hash,user_id,expires_at) VALUES ($1,$2,$3)',[hashSessionToken(token),user.id,expiresAt]);
-  return {token,expiresAt:expiresAt.toISOString(),user:{id:user.id,email:user.email,name:user.name,role:user.role}};
+  const {rows:[profile]}=await pool.query('SELECT name,permissions FROM app_profiles WHERE id=$1',[user.role]);
+  return {token,expiresAt:expiresAt.toISOString(),user:{id:user.id,email:user.email,name:user.name,role:user.role,profileName:profile.name,permissions:profile.permissions}};
 }
 
 function requireAdmin(req,res,next){
-  if(req.authUser?.role!=='admin')return res.status(403).json({error:'Somente administradores podem gerenciar usuários.'});
+  if(!can(req.authUser,'access.manage'))return res.status(403).json({error:'Seu perfil não pode gerenciar usuários e perfis.'});
   next();
 }
 
@@ -157,9 +168,14 @@ CREATE TABLE IF NOT EXISTS decisions (
   options jsonb NOT NULL DEFAULT '[]'::jsonb, chosen_option integer,
   created_at timestamptz NOT NULL DEFAULT now()
 );
+CREATE TABLE IF NOT EXISTS app_profiles (
+  id text PRIMARY KEY, name text NOT NULL UNIQUE, description text NOT NULL DEFAULT '',
+  permissions text[] NOT NULL DEFAULT '{}', created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS app_migrations (id text PRIMARY KEY);
 CREATE TABLE IF NOT EXISTS app_users (
   id bigserial PRIMARY KEY, email text NOT NULL UNIQUE, password_hash text NOT NULL,
-  display_name text NOT NULL DEFAULT '', role text NOT NULL DEFAULT 'organizer' CHECK(role IN ('admin','organizer','viewer')),
+  display_name text NOT NULL DEFAULT '', role text NOT NULL DEFAULT 'organizer',
   is_active boolean NOT NULL DEFAULT true,
   created_at timestamptz NOT NULL DEFAULT now()
 );
@@ -182,15 +198,25 @@ async function initialize() {
   await pool.query(`ALTER TABLE app_users ADD COLUMN IF NOT EXISTS display_name text NOT NULL DEFAULT '';
     ALTER TABLE app_users ADD COLUMN IF NOT EXISTS role text NOT NULL DEFAULT 'organizer';
     ALTER TABLE app_users ADD COLUMN IF NOT EXISTS is_active boolean NOT NULL DEFAULT true;
-    DO $$ BEGIN
-      IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname='app_users_role_check') THEN
-        ALTER TABLE app_users ADD CONSTRAINT app_users_role_check CHECK(role IN ('admin','organizer','viewer'));
+    ALTER TABLE app_users DROP CONSTRAINT IF EXISTS app_users_role_check`);
+  const migration=await pool.connect();
+  try{
+    await migration.query('BEGIN');
+    await migration.query("SELECT pg_advisory_xact_lock(hashtext('laco-profiles-migration'))");
+    const seeded=await migration.query("SELECT 1 FROM app_migrations WHERE id='profiles-v1'");
+    if(!seeded.rowCount){
+      for(const profile of DEFAULT_PROFILES)await migration.query(
+        'INSERT INTO app_profiles (id,name,description,permissions) VALUES ($1,$2,$3,$4) ON CONFLICT (id) DO NOTHING',
+        [profile.id,profile.name,profile.description,profile.permissions]);
+      await migration.query("INSERT INTO app_migrations (id) VALUES ('profiles-v1')");
+    }
+    await migration.query(`DO $$ BEGIN
+      IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname='app_users_profile_fk' AND conrelid='app_users'::regclass) THEN
+        ALTER TABLE app_users ADD CONSTRAINT app_users_profile_fk FOREIGN KEY (role) REFERENCES app_profiles(id) ON DELETE RESTRICT;
       END IF;
     END $$`);
-  await pool.query("UPDATE app_users SET role='admin',display_name=CASE WHEN btrim(display_name)='' THEN $1 ELSE display_name END WHERE email=$2",[defaultAdminName,defaultAdminEmail]);
-  await pool.query(`UPDATE app_users SET role='admin'
-    WHERE id=(SELECT id FROM app_users WHERE is_active=true AND role='organizer' ORDER BY created_at,id LIMIT 1)
-      AND NOT EXISTS(SELECT 1 FROM app_users WHERE role='admin' AND is_active=true)`);
+    await migration.query('COMMIT');
+  }catch(error){await migration.query('ROLLBACK');throw error}finally{migration.release()}
   await pool.query('ALTER TABLE app_users ENABLE ROW LEVEL SECURITY; ALTER TABLE app_sessions ENABLE ROW LEVEL SECURITY');
   const {rows:[userCount]}=await pool.query('SELECT count(*)::int AS count FROM app_users');
   if(userCount.count===0){
@@ -232,7 +258,7 @@ async function initialize() {
     ALTER TABLE vendors ADD COLUMN IF NOT EXISTS first_payment_date date;
     ALTER TABLE payments ADD COLUMN IF NOT EXISTS source text NOT NULL DEFAULT 'manual';
     ALTER TABLE documents ADD COLUMN IF NOT EXISTS storage_provider text NOT NULL DEFAULT 'local'`);
-  for(const table of ['settings','tasks','tables_plan','guests','expenses','vendors','wedding_timeline','payments','documents','decisions','app_users','app_sessions'])
+  for(const table of ['settings','tasks','tables_plan','guests','expenses','vendors','wedding_timeline','payments','documents','decisions','app_users','app_sessions','app_profiles','app_migrations'])
     await pool.query(`ALTER TABLE ${table} ENABLE ROW LEVEL SECURITY`);
   await pool.query(`DO $$
     DECLARE current_role text;
@@ -338,85 +364,25 @@ app.post('/api/auth/logout',async(req,res,next)=>{
   catch(error){next(error)}
 });
 
-app.get('/api/users',requireAdmin,async(_req,res,next)=>{
+app.post('/api/auth/password',loginLimiter,async(req,res,next)=>{
+  const {currentPassword,password}=req.body||{};
+  if(typeof currentPassword!=='string'||currentPassword.length>128||typeof password!=='string'||password.length<12||password.length>128)
+    return res.status(400).json({error:'Informe a senha atual e uma nova senha de 12 a 128 caracteres.'});
   try{
-    const {rows}=await pool.query('SELECT id,email,display_name AS name,role,is_active AS active,created_at AS "createdAt" FROM app_users ORDER BY created_at,id');
-    res.json(rows);
-  }catch(error){next(error)}
-});
-
-app.post('/api/users',requireAdmin,async(req,res,next)=>{
-  const name=String(req.body?.name||'').trim();
-  const email=normalizeEmail(req.body?.email);
-  const password=typeof req.body?.password==='string'?req.body.password:'';
-  const role=String(req.body?.role||'organizer');
-  try{validateAccount(email,password)}catch(error){return res.status(400).json({error:error.message})}
-  if(name.length>100)return res.status(400).json({error:'O nome deve ter até 100 caracteres.'});
-  if(!USER_ROLES.includes(role))return res.status(400).json({error:'Escolha um perfil válido.'});
-  try{
-    const user=await createUser(pool,email,password,{name,role});
-    res.status(201).json(user);
-  }catch(error){
-    if(error.message==='Já existe uma conta com esse e-mail.')return res.status(409).json({error:error.message});
-    next(error);
-  }
-});
-
-app.patch('/api/users/:id',requireAdmin,async(req,res,next)=>{
-  const id=Number(req.params.id);
-  if(!Number.isSafeInteger(id)||id<1)return res.status(400).json({error:'Usuário inválido.'});
-  const hasName=req.body?.name!==undefined,hasRole=req.body?.role!==undefined,hasActive=req.body?.active!==undefined;
-  if(!hasName&&!hasRole&&!hasActive)return res.status(400).json({error:'Nenhuma alteração enviada.'});
-  const name=hasName?String(req.body.name||'').trim():undefined;
-  const role=hasRole?String(req.body.role):undefined;
-  const active=hasActive?req.body.active:undefined;
-  if(hasName&&name.length>100)return res.status(400).json({error:'O nome deve ter até 100 caracteres.'});
-  if(hasRole&&!USER_ROLES.includes(role))return res.status(400).json({error:'Escolha um perfil válido.'});
-  if(hasActive&&typeof active!=='boolean')return res.status(400).json({error:'Status de acesso inválido.'});
-  const client=await pool.connect();
-  try{
-    await client.query('BEGIN');
-    await client.query("SELECT pg_advisory_xact_lock(hashtext('laco-admin-integrity'))");
-    const {rows:[target]}=await client.query('SELECT id,role,is_active FROM app_users WHERE id=$1 FOR UPDATE',[id]);
-    if(!target){await client.query('ROLLBACK');return res.status(404).json({error:'Usuário não encontrado.'})}
-    if(id===Number(req.authUser.id)&&((hasRole&&role!==target.role)||(hasActive&&!active))){
-      await client.query('ROLLBACK');
-      return res.status(409).json({error:'Use outra conta de administrador para alterar seu próprio perfil ou acesso.'});
-    }
-    const willLoseAdmin=target.role==='admin'&&target.is_active&&((hasRole&&role!=='admin')||(hasActive&&!active));
-    if(willLoseAdmin){
-      const {rows:[admins]}=await client.query("SELECT count(*)::int AS count FROM app_users WHERE role='admin' AND is_active=true AND id<>$1",[id]);
-      if(admins.count===0){await client.query('ROLLBACK');return res.status(409).json({error:'Mantenha pelo menos um administrador ativo.'})}
-    }
-    const fields=[],values=[];
-    if(hasName){values.push(name);fields.push(`display_name=$${values.length}`)}
-    if(hasRole){values.push(role);fields.push(`role=$${values.length}`)}
-    if(hasActive){values.push(active);fields.push(`is_active=$${values.length}`)}
-    values.push(id);
-    const {rows:[updated]}=await client.query(`UPDATE app_users SET ${fields.join(',')} WHERE id=$${values.length} RETURNING id,email,display_name AS name,role,is_active AS active,created_at AS "createdAt"`,values);
-    if(hasActive&&!active)await client.query('DELETE FROM app_sessions WHERE user_id=$1',[id]);
-    await client.query('COMMIT');
-    res.json(updated);
-  }catch(error){
-    await client.query('ROLLBACK').catch(()=>{});
-    next(error);
-  }finally{client.release()}
-});
-
-app.post('/api/users/:id/password',requireAdmin,async(req,res,next)=>{
-  const id=Number(req.params.id);
-  const password=typeof req.body?.password==='string'?req.body.password:'';
-  if(!Number.isSafeInteger(id)||id<1)return res.status(400).json({error:'Usuário inválido.'});
-  if(id===Number(req.authUser.id))return res.status(409).json({error:'Para trocar sua senha, saia e redefina o acesso com outro administrador.'});
-  if(password.length<12||password.length>128)return res.status(400).json({error:'A senha precisa ter entre 12 e 128 caracteres.'});
-  try{
-    const passwordHash=await hashPassword(password);
-    const {rowCount}=await pool.query('UPDATE app_users SET password_hash=$1 WHERE id=$2',[passwordHash,id]);
-    if(!rowCount)return res.status(404).json({error:'Usuário não encontrado.'});
-    await pool.query('DELETE FROM app_sessions WHERE user_id=$1',[id]);
+    const {rows:[user]}=await pool.query('SELECT password_hash FROM app_users WHERE id=$1',[req.authUser.id]);
+    if(!user||!await verifyPassword(currentPassword,user.password_hash))return res.status(400).json({error:'Senha atual incorreta.'});
+    const hash=await hashPassword(password),client=await pool.connect();
+    try{
+      await client.query('BEGIN');
+      await client.query('UPDATE app_users SET password_hash=$1 WHERE id=$2',[hash,req.authUser.id]);
+      await client.query('DELETE FROM app_sessions WHERE user_id=$1 AND token_hash<>$2',[req.authUser.id,req.authSessionHash]);
+      await client.query('COMMIT');
+    }catch(error){await client.query('ROLLBACK');throw error}finally{client.release()}
     res.status(204).end();
   }catch(error){next(error)}
 });
+
+app.use('/api',createAccessRouter(pool,requireAdmin));
 
 app.get('/api/bootstrap', async (_req,res,next) => {
   try {
@@ -432,7 +398,17 @@ app.get('/api/bootstrap', async (_req,res,next) => {
       pool.query(`SELECT id,title,original_name AS "originalName",mime_type AS "mimeType",file_size AS "fileSize",vendor_id AS "vendorId",task_id AS "taskId",expense_id AS "expenseId",created_at AS "createdAt" FROM documents ORDER BY created_at DESC`),
       pool.query(`SELECT id,title,category,notes,due_date::text AS "dueDate",options,chosen_option AS "chosenOption",created_at AS "createdAt" FROM decisions ORDER BY chosen_option NULLS FIRST,due_date NULLS LAST,id DESC`),
     ]);
-    res.json({ settings: settings.rows[0], tasks:tasks.rows, guests:guests.rows, expenses:expenses.rows, vendors:vendors.rows, tables:tables.rows,timeline:timeline.rows,payments:payments.rows,documents:documents.rows,decisions:decisions.rows });
+    const allowed=area=>can(_req.authUser,area+'.read');
+    res.json({
+      settings:{...(allowed('settings')?{weddingDate:settings.rows[0]?.weddingDate,coupleName:settings.rows[0]?.coupleName}:{}),
+        ...(allowed('finance')?{budget:settings.rows[0]?.budget}:{})},
+      tasks:allowed('tasks')?tasks.rows:[], guests:allowed('guests')?guests.rows:[],
+      expenses:allowed('finance')?expenses.rows:[], vendors:allowed('finance')?vendors.rows:[],
+      tables:allowed('tables')?tables.rows:[],
+      timeline:allowed('timeline')?timeline.rows.map(row=>allowed('finance')?row:{...row,vendorName:null,vendorId:null}):[],
+      payments:allowed('finance')?payments.rows:[], documents:allowed('documents')?documents.rows:[],
+      decisions:allowed('decisions')?decisions.rows:[],
+    });
   } catch (error) { next(error); }
 });
 

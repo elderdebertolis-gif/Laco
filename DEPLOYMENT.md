@@ -8,7 +8,8 @@ A aplicação usa React/Vite, API Node.js e PostgreSQL. O login é próprio do a
 - Em produção, a conta inicial padrão é `elder.debertolis@gmail.com`, com perfil `admin`. Configure `INITIAL_ADMIN_PASSWORD` como segredo antes do primeiro início de um banco vazio; a senha não fica na seed nem no repositório. Você pode substituir o e-mail com `INITIAL_ADMIN_EMAIL`. Remova a senha do ambiente após a criação.
 - Senhas usam scrypt. Sessões são tokens aleatórios guardados como hash no PostgreSQL, expiram após sete dias por padrão e são revogadas no logout.
 - Não há cadastro público. Para adicionar uma conta depois, execute `npm run user:create` em um terminal interativo dentro do contêiner da API.
-- Perfis disponíveis: `admin`, `organizer` e `viewer`. A gestão no app é exclusiva de administradores; a API também bloqueia alterações para visualizadores.
+- Os perfis iniciais são Administrador, Organizador e Visualizador. A seção “Usuários e perfis” permite gerenciar contas e permissões por área para quem tiver a permissão de gestão de acesso.
+- A migração cria os perfis iniciais uma única vez e preserva as contas existentes. Perfis vinculados a contas não podem ser excluídos.
 - Para usar as mesmas credenciais nos dois ambientes, crie o mesmo e-mail e senha em cada banco. Os dados do casamento continuam em cada banco até você migrá-los.
 
 ## API Node

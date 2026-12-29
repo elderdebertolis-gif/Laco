@@ -1,70 +1,104 @@
 import React, { useEffect, useState } from 'react';
-import { Eye, KeyRound, Plus, ShieldCheck, UserRound, Users, X } from 'lucide-react';
+import { KeyRound, Pencil, Plus, ShieldCheck, Trash2, UserRound, Users, X } from 'lucide-react';
 import { api } from './api.js';
 import './users.css';
 
-const roles = [
-  { id: 'admin', label: 'Administrador', description: 'Acesso completo e gestão de contas.', icon: ShieldCheck },
-  { id: 'organizer', label: 'Organizador', description: 'Pode consultar e editar o planejamento.', icon: UserRound },
-  { id: 'viewer', label: 'Visualizador', description: 'Pode consultar o planejamento sem editar.', icon: Eye },
-];
-const roleLabel = id => roles.find(role => role.id === id)?.label || id;
+const emptyUser={name:'',email:'',password:'',role:'',active:true};
+const emptyProfile={name:'',description:'',permissions:[]};
 
-export function UsersPage({ currentUser, notify }) {
-  const [users,setUsers]=useState([]);
-  const [loading,setLoading]=useState(true);
-  const [error,setError]=useState('');
-  const [creating,setCreating]=useState(false);
-  const [busy,setBusy]=useState(false);
-  const [draft,setDraft]=useState({name:'',email:'',password:'',role:'organizer'});
-  const [nameEdits,setNameEdits]=useState({});
-  const [resetId,setResetId]=useState(null);
-  const [newPassword,setNewPassword]=useState('');
+function Editor({kind,record,profiles,catalog,currentUser,onClose,onSave}){
+  const isUser=kind==='user', isPassword=kind==='password';
+  const [draft,setDraft]=useState(()=>isPassword?{password:'',currentPassword:''}:isUser?
+    {...emptyUser,...record,role:record?.role||profiles.find(p=>p.id==='organizer')?.id||profiles[0]?.id||''}:
+    {...emptyProfile,...record,permissions:[...(record?.permissions||[])]});
+  const [busy,setBusy]=useState(false),[error,setError]=useState('');
+  const change=(key,value)=>setDraft(old=>({...old,[key]:value}));
+  const toggle=(permission,checked,related)=>{
+    const next=new Set(draft.permissions);
+    if(checked){next.add(permission);if(related?.read&&permission===related.write)next.add(related.read)}
+    else{next.delete(permission);if(related?.write&&permission===related.read)next.delete(related.write)}
+    change('permissions',[...next]);
+  };
+  const submit=async event=>{
+    event.preventDefault();setBusy(true);setError('');
+    try{await onSave(draft)}catch(reason){setError(reason.message)}finally{setBusy(false)}
+  };
+  const own=Number(record?.id)===Number(currentUser?.id);
+  return <div className="modal-backdrop" onMouseDown={e=>{if(e.target===e.currentTarget&&!busy)onClose()}}>
+    <section className="modal access-modal" role="dialog" aria-modal="true" aria-labelledby="access-editor-title">
+      <button className="modal-close" type="button" onClick={onClose} aria-label="Fechar"><X size={20}/></button>
+      <p className="eyebrow">GESTÃO DE ACESSO</p>
+      <h2 id="access-editor-title">{isPassword?'Alterar senha':isUser?(record?'Editar usuário':'Criar usuário'):(record?'Editar perfil':'Criar perfil')}</h2>
+      <form onSubmit={submit}>
+        {isPassword?<>{own&&<label className="field"><span>Senha atual</span><input type="password" autoComplete="current-password" value={draft.currentPassword} onChange={e=>change('currentPassword',e.target.value)} required/></label>}
+          <label className="field"><span>Nova senha</span><input type="password" autoComplete="new-password" minLength={12} maxLength={128} value={draft.password} onChange={e=>change('password',e.target.value)} required/><small>Mínimo de 12 caracteres.</small></label></>:
+        isUser?<><label className="field"><span>Nome</span><input value={draft.name} maxLength={100} onChange={e=>change('name',e.target.value)} required/></label>
+          <label className="field"><span>E-mail</span><input type="email" value={draft.email} onChange={e=>change('email',e.target.value)} required/></label>
+          <label className="field"><span>Perfil</span><select value={draft.role} onChange={e=>change('role',e.target.value)} required>{profiles.map(p=><option key={p.id} value={p.id}>{p.name}</option>)}</select></label>
+          {!record&&<label className="field"><span>Senha inicial</span><input type="password" autoComplete="new-password" minLength={12} maxLength={128} value={draft.password} onChange={e=>change('password',e.target.value)} required/><small>Mínimo de 12 caracteres.</small></label>}
+          {record&&<label className="access-check"><input type="checkbox" checked={draft.active} disabled={own} onChange={e=>change('active',e.target.checked)}/>Acesso ativo</label>}</>:
+        <><label className="field"><span>Nome do perfil</span><input value={draft.name} maxLength={100} onChange={e=>change('name',e.target.value)} required/></label>
+          <label className="field"><span>Descrição</span><textarea value={draft.description} maxLength={300} onChange={e=>change('description',e.target.value)} rows={2}/></label>
+          <div className="permission-grid"><strong>Permissões</strong><p>Editar inclui consultar. A gestão de acesso permite administrar usuários e perfis.</p>
+            <div className="permission-head"><span>Área</span><span>Consultar</span><span>Editar</span></div>
+            {catalog.map(item=><div className="permission-row" key={item.id}><span>{item.label}</span>{item.manage?
+              <label className="access-check"><input type="checkbox" checked={draft.permissions.includes(item.manage)} onChange={e=>toggle(item.manage,e.target.checked)}/>Gerenciar</label>:
+              <><label><input aria-label={'Consultar '+item.label} type="checkbox" checked={draft.permissions.includes(item.read)} onChange={e=>toggle(item.read,e.target.checked,item)}/></label><label><input aria-label={'Editar '+item.label} type="checkbox" checked={draft.permissions.includes(item.write)} onChange={e=>toggle(item.write,e.target.checked,item)}/></label></>}</div>)}
+          </div></>}
+        {error&&<p className="auth-message" role="alert">{error}</p>}
+        <div className="access-form-actions"><button type="button" className="access-secondary" onClick={onClose}>Cancelar</button><button className="primary" disabled={busy}>{busy?'Salvando…':'Salvar'}</button></div>
+      </form>
+    </section>
+  </div>;
+}
 
+export function UsersPage({currentUser,notify}){
+  const [tab,setTab]=useState('users'),[users,setUsers]=useState([]),[profiles,setProfiles]=useState([]),[catalog,setCatalog]=useState([]);
+  const [loading,setLoading]=useState(true),[error,setError]=useState(''),[editor,setEditor]=useState(null);
   const load=async()=>{
-    setLoading(true);
-    try{setUsers(await api('/users'));setError('')}
-    catch(reason){setError(reason.message);}
+    try{const [accounts,result]=await Promise.all([api('/users'),api('/profiles')]);setUsers(accounts);setProfiles(result.profiles);setCatalog(result.catalog);setError('')}
+    catch(reason){setError(reason.message)}
     finally{setLoading(false)}
   };
   useEffect(()=>{load()},[]);
-
-  const create=async event=>{
-    event.preventDefault();setBusy(true);setError('');
-    try{
-      await api('/users',{method:'POST',body:JSON.stringify(draft)});
-      setDraft({name:'',email:'',password:'',role:'organizer'});setCreating(false);notify('Conta criada');await load();
-    }catch(reason){setError(reason.message);notify(reason.message)}
-    finally{setBusy(false)}
+  const changed=async message=>{setEditor(null);notify(message);window.dispatchEvent(new Event('laco:profile-updated'));await load()};
+  const save=async draft=>{
+    const {kind,record}=editor;
+    if(kind==='password'){
+      const own=Number(record.id)===Number(currentUser.id);
+      await api(own?'/auth/password':'/users/'+record.id+'/password',{method:'POST',body:JSON.stringify(own?{currentPassword:draft.currentPassword,password:draft.password}:{password:draft.password})});
+    }else{
+      const path=kind==='user'?'/users':'/profiles';
+      const body=kind==='user'?(record?{name:draft.name,email:draft.email,role:draft.role,active:draft.active}:{name:draft.name,email:draft.email,role:draft.role,password:draft.password}):
+        {name:draft.name,description:draft.description,permissions:draft.permissions};
+      await api(record?path+'/'+record.id:path,{method:record?'PATCH':'POST',body:JSON.stringify(body)});
+    }
+    await changed(kind==='password'?'Senha alterada':'Alterações salvas');
   };
-
-  const update=async(id,patch)=>{
-    setError('');
-    try{await api(`/users/${id}`,{method:'PATCH',body:JSON.stringify(patch)});notify('Acesso atualizado');await load()}
-    catch(reason){setError(reason.message);notify(reason.message);await load()}
+  const remove=async(kind,record)=>{
+    if(!window.confirm('Excluir '+(kind==='user'?'o usuário ':'o perfil ')+record.name+'? Esta ação é definitiva.'))return;
+    try{await api((kind==='user'?'/users/':'/profiles/')+record.id,{method:'DELETE'});await changed('Registro excluído')}
+    catch(reason){setError(reason.message)}
   };
-
-  const resetPassword=async event=>{
-    event.preventDefault();setBusy(true);setError('');
-    try{await api(`/users/${resetId}/password`,{method:'POST',body:JSON.stringify({password:newPassword})});setResetId(null);setNewPassword('');notify('Senha redefinida. As sessões anteriores foram encerradas.')}
-    catch(reason){setError(reason.message);notify(reason.message)}
-    finally{setBusy(false)}
-  };
-
-  const activeAdmins=users.filter(user=>user.active&&user.role==='admin').length;
+  const profileName=id=>profiles.find(p=>p.id===id)?.name||id;
   return <section className="users-page">
-    <header className="users-heading"><div><p className="eyebrow">ACESSO DO ESPAÇO</p><h1>Usuários e <em>perfis</em></h1><p>Escolha quem pode editar o planejamento e quem pode apenas consultar.</p></div><button className="primary" onClick={()=>setCreating(!creating)}><Plus size={16}/>{creating?'Fechar':'Adicionar pessoa'}</button></header>
-    <div className="user-role-grid">{roles.map(({id,label,description,icon:Icon})=><article key={id}><span><Icon size={18}/></span><div><strong>{label}</strong><small>{description}</small></div><b>{users.filter(user=>user.role===id&&user.active).length}</b></article>)}</div>
-    {creating&&<form className="user-create-card" onSubmit={create}><div><p className="eyebrow">NOVA CONTA</p><h2>Adicionar pessoa ao espaço</h2></div><div className="user-create-fields"><label>Nome<input value={draft.name} onChange={event=>setDraft({...draft,name:event.target.value})} maxLength={100} required/></label><label>E-mail<input type="email" value={draft.email} onChange={event=>setDraft({...draft,email:event.target.value})} required/></label><label>Senha inicial<input type="password" value={draft.password} onChange={event=>setDraft({...draft,password:event.target.value})} minLength={12} maxLength={128} autoComplete="new-password" required/><small>Mínimo de 12 caracteres.</small></label><label>Perfil<select value={draft.role} onChange={event=>setDraft({...draft,role:event.target.value})}>{roles.map(role=><option value={role.id} key={role.id}>{role.label}</option>)}</select></label><button className="primary" disabled={busy}><Plus size={15}/>{busy?'Criando…':'Criar conta'}</button></div></form>}
+    <header className="users-heading"><div><p className="eyebrow">ACESSO DO ESPAÇO</p><h1>Usuários e <em>perfis</em></h1><p>Gerencie contas e defina as permissões de cada perfil.</p></div>
+      <button className="primary" onClick={()=>setEditor({kind:tab==='users'?'user':'profile'})} disabled={loading}><Plus size={16}/>{tab==='users'?'Criar usuário':'Criar perfil'}</button></header>
+    <div className="access-tabs"><button className={tab==='users'?'selected':''} onClick={()=>setTab('users')}><Users size={16}/>Usuários <b>{users.length}</b></button>
+      <button className={tab==='profiles'?'selected':''} onClick={()=>setTab('profiles')}><ShieldCheck size={16}/>Perfis e permissões <b>{profiles.length}</b></button></div>
     {error&&<p className="auth-message user-error" role="alert">{error}</p>}
-    <section className="user-list-card"><header><div><h2>Contas cadastradas</h2><span>{users.length} {users.length===1?'pessoa':'pessoas'} · {activeAdmins} administrador{activeAdmins===1?'':'es'} ativo{activeAdmins===1?'':'s'}</span></div><button className="user-refresh" onClick={load} disabled={loading}>Atualizar</button></header>
-      {loading?<div className="users-empty">Carregando contas…</div>:users.length?users.map(user=><article className={`user-row ${user.active?'':'inactive'}`} key={user.id}>
-        <div className="user-avatar"><UserRound size={18}/></div>
-        <div className="user-identity"><input className="user-name-input" aria-label={`Nome de ${user.email}`} value={nameEdits[user.id]??user.name??''} placeholder={user.email.split('@')[0]} maxLength={100} onChange={event=>setNameEdits({...nameEdits,[user.id]:event.target.value})} onBlur={()=>{const name=(nameEdits[user.id]??user.name??'').trim();if(name&&name!==user.name)update(user.id,{name});}}/><span>{user.email}</span><small>{Number(user.id)===Number(currentUser?.id)?'Sua conta · ':''}{user.active?'Acesso ativo':'Acesso desativado'}</small></div>
-        <label className="user-role-field"><span>Perfil</span><select value={user.role} disabled={Number(user.id)===Number(currentUser?.id)} onChange={event=>update(user.id,{role:event.target.value})}>{roles.map(role=><option value={role.id} key={role.id}>{role.label}</option>)}</select></label>
-        <div className="user-actions">{Number(user.id)!==Number(currentUser?.id)&&<><button className="user-password-button" onClick={()=>{setResetId(resetId===user.id?null:user.id);setNewPassword('')}}><KeyRound size={14}/>Redefinir senha</button><button className={`user-access-button ${user.active?'disable':'enable'}`} onClick={()=>update(user.id,{active:!user.active})}>{user.active?'Desativar acesso':'Reativar acesso'}</button></>}</div>
-        {resetId===user.id&&<form className="user-reset-form" onSubmit={resetPassword}><label>Nova senha<input type="password" value={newPassword} onChange={event=>setNewPassword(event.target.value)} minLength={12} maxLength={128} autoComplete="new-password" required/></label><button className="primary" disabled={busy}>{busy?'Salvando…':'Redefinir'}</button><button type="button" className="user-cancel" onClick={()=>setResetId(null)} aria-label="Cancelar"><X size={16}/></button></form>}
-      </article>):<div className="users-empty"><Users size={20}/><span>Nenhuma conta cadastrada.</span></div>}
+    <section className="user-list-card"><header><div><h2>{tab==='users'?'Usuários cadastrados':'Perfis cadastrados'}</h2><span>{tab==='users'?'Edite os dados, o perfil e o acesso de cada conta.':'Crie perfis e configure o acesso por área.'}</span></div><button className="access-secondary" onClick={load}>Atualizar</button></header>
+      {loading?<div className="users-empty">Carregando…</div>:tab==='users'?users.map(user=><article className="access-row" key={user.id}>
+        <div className="user-avatar"><UserRound size={18}/></div><div className="access-identity"><strong>{user.name} {Number(user.id)===Number(currentUser.id)&&<small>Você</small>}</strong><span>{user.email}</span><span>{profileName(user.role)} · {user.active?'Ativo':'Desativado'}</span></div>
+        <div className="access-actions"><button onClick={()=>setEditor({kind:'user',record:user})}><Pencil size={14}/>Editar</button>
+          <button onClick={()=>setEditor({kind:'password',record:user})}><KeyRound size={14}/>Senha</button>
+          <button className="danger-action" disabled={Number(user.id)===Number(currentUser.id)} onClick={()=>remove('user',user)}><Trash2 size={14}/>Excluir</button></div>
+      </article>):profiles.map(profile=><article className="access-row" key={profile.id}>
+        <div className="user-avatar"><ShieldCheck size={18}/></div><div className="access-identity"><strong>{profile.name}</strong><span>{profile.description||'Sem descrição'}</span><span>{profile.userCount} usuário(s) · {profile.permissions.length} permissões</span></div>
+        <div className="access-actions"><button onClick={()=>setEditor({kind:'profile',record:profile})}><Pencil size={14}/>Editar</button>
+          <button className="danger-action" disabled={profile.userCount>0} title={profile.userCount?'Reatribua os usuários antes de excluir':undefined} onClick={()=>remove('profile',profile)}><Trash2 size={14}/>Excluir</button></div>
+      </article>)}
     </section>
+    {editor&&<Editor key={editor.kind+':'+(editor.record?.id||'new')} {...editor} profiles={profiles} catalog={catalog} currentUser={currentUser} onClose={()=>setEditor(null)} onSave={save}/>}
   </section>;
 }

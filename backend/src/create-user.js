@@ -34,7 +34,10 @@ try {
   const name = await prompt('Nome da pessoa: ');
   const email = await prompt('E-mail da conta: ');
   const password = await prompt('Senha (12 a 128 caracteres, não será exibida): ', true);
-  const role = (await prompt('Perfil (admin/organizer/viewer; padrão organizer): ')) || 'organizer';
+  const {rows:profiles}=await pool.query('SELECT id,name FROM app_profiles ORDER BY name');
+  for(const profile of profiles)process.stdout.write(profile.name+' · '+profile.id+'\n');
+  const defaultProfile=profiles.find(profile=>profile.id==='organizer')||profiles[0];
+  const role = (await prompt('ID do perfil (Enter para '+defaultProfile.name+'): ')) || defaultProfile.id;
   const user = await createUser(pool, email, password, { name, role });
   process.stdout.write(`Conta criada: ${user.email}\n`);
 } catch (error) {

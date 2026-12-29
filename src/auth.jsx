@@ -142,6 +142,15 @@ export function AuthGate({ children }) {
     return () => { active = false; };
   }, [ready, session]);
 
+  useEffect(()=>{
+    const refreshProfile=()=>authenticatedFetch('/auth/session').then(async response=>{
+      if(response.ok)setUser(await response.json());
+    }).catch(()=>{});
+    window.addEventListener('laco:profile-updated',refreshProfile);
+    window.addEventListener('focus',refreshProfile);
+    return ()=>{window.removeEventListener('laco:profile-updated',refreshProfile);window.removeEventListener('focus',refreshProfile)};
+  },[]);
+
   const handleLogin = nextUser => { setMessage(''); setUser(nextUser); setSession(true); };
   const handleSignOut = async () => {
     await signOut().catch(() => {});
