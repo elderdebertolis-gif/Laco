@@ -11,6 +11,7 @@ import { AuthGate } from './auth.jsx';
 import { api } from './api.js';
 import { DecisionsPage, DocumentsPage, PaymentsPanel, RsvpPage, TimelinePage } from './planning.jsx';
 import { UsersPage } from './users.jsx';
+import './responsive.css';
 
 const money = value => Number(value || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL', maximumFractionDigits: 0 });
 const formatDate = value => new Date(`${String(value).slice(0,10)}T12:00:00`).toLocaleDateString('pt-BR', { day:'2-digit', month:'short', year:'numeric' });
@@ -39,6 +40,17 @@ function App({onSignOut,signedInUser}){
   const [data,setData]=useState(null),[view,setView]=useState('dashboard'),[modal,setModal]=useState(null),[toast,setToast]=useState(''),[error,setError]=useState(''),[busy,setBusy]=useState(false),[mobileMenu,setMobileMenu]=useState(false),[providerTask,setProviderTask]=useState(null),[providerPickerTask,setProviderPickerTask]=useState(null),[editingRecord,setEditingRecord]=useState(null);
   const [taskSearch,setTaskSearch]=useState(''),[taskFilter,setTaskFilter]=useState('all'),[taskPhaseFilter,setTaskPhaseFilter]=useState('all'),[taskCategoryFilter,setTaskCategoryFilter]=useState('all'),[guestSearch,setGuestSearch]=useState(''),[guestFilter,setGuestFilter]=useState('all');
   const [settingsEdit,setSettingsEdit]=useState(null);
+  const [mobileFilters,setMobileFilters]=useState(false);
+  useEffect(()=>{
+    if(!mobileMenu)return;
+    const previous=document.body.style.overflow;
+    document.body.style.overflow='hidden';
+    const close=event=>{if(event.key==='Escape')setMobileMenu(false)};
+    const desktop=window.matchMedia('(min-width: 951px)');
+    const resize=()=>{if(desktop.matches)setMobileMenu(false)};
+    window.addEventListener('keydown',close);desktop.addEventListener('change',resize);
+    return ()=>{document.body.style.overflow=previous;window.removeEventListener('keydown',close);desktop.removeEventListener('change',resize)};
+  },[mobileMenu]);
   const has=permission=>Boolean(signedInUser?.permissions?.includes(permission));
   const canView=id=>id==='dashboard'||(id==='users'?has('access.manage'):Boolean(viewAreas[id]&&has(viewAreas[id]+'.read')));
   useEffect(()=>{if(!canView(view))setView('dashboard')},[signedInUser,view]);
@@ -104,8 +116,9 @@ function App({onSignOut,signedInUser}){
 
   if(!data&&!error)return <div className="loading"><div className="brand-mark">laço<i>✦</i></div><p>Preparando o espaço de vocês…</p></div>;
   return <div className="app-shell">
-    <aside className={`sidebar ${mobileMenu?'open':''}`}>
+    <aside id="main-sidebar" className={`sidebar ${mobileMenu?'open':''}`}>
       <a className="brand" href="#inicio" onClick={e=>{e.preventDefault();go('dashboard')}}><span>laço</span><i>✦</i></a>
+      <button className="sidebar-close" onClick={()=>setMobileMenu(false)} aria-label="Fechar menu"><X size={22}/></button>
       <nav aria-label="Navegação principal"><p className="nav-label">PLANEJAMENTO</p>
         {nav.filter(([id])=>canView(id)).map(([id,label,Icon])=><button key={id} className={`nav-item ${view===id?'active':''}`} onClick={()=>go(id)}><Icon size={17}/>{label}{id==='tasks'&&tasks.length-doneCount>0&&<b>{tasks.length-doneCount}</b>}</button>)}
         {has('finance.read')&&<><p className="nav-label">PARCEIROS</p><button className={`nav-item ${view==='vendors'?'active':''}`} onClick={()=>go('vendors')}><Store size={17}/>Fornecedores</button></>}
@@ -113,8 +126,9 @@ function App({onSignOut,signedInUser}){
       <div className="sidebar-tip"><span>✦</span><div><strong>Dica do dia</strong><p>Reserve os fornecedores mais disputados com antecedência.</p></div></div>
       <div className="profile"><div className="avatar"><Heart size={15}/></div><div><strong>{signedInUser?.name||signedInUser?.email||'Seu casamento'}</strong><small>{signedInUser?.profileName||'Planejamento'}</small></div></div>
     </aside>
+    {mobileMenu&&<button className="sidebar-scrim" onClick={()=>setMobileMenu(false)} aria-label="Fechar menu"/>}
     <main>
-      <header className="topbar"><button className="menu-btn" onClick={()=>setMobileMenu(!mobileMenu)} aria-label="Abrir menu"><Menu/></button>{has('settings.read')&&<div className="event-chip"><Heart size={17}/><div><small>DATA DO CASAMENTO</small><strong>{weddingDate?weddingDate.toLocaleDateString('pt-BR',{day:'numeric',month:'long',year:'numeric'}):'Defina a data'}</strong></div>{has('settings.write')&&<button onClick={()=>setSettingsEdit('date')}>Editar</button>}</div>}<div className="top-actions"><button aria-label="Ajuda"><CircleHelp size={18}/><span>Ajuda</span></button>{onSignOut&&<button onClick={onSignOut} aria-label="Sair da conta" title="Sair da conta"><LogOut size={18}/><span>Sair</span></button>}</div></header>
+      <header className="topbar"><button className="menu-btn" onClick={()=>setMobileMenu(!mobileMenu)} aria-label="Abrir menu" aria-expanded={mobileMenu} aria-controls="main-sidebar"><Menu/></button>{has('settings.read')&&<div className="event-chip"><Heart size={17}/><div><small>DATA DO CASAMENTO</small><strong>{weddingDate?weddingDate.toLocaleDateString('pt-BR',{day:'numeric',month:'long',year:'numeric'}):'Defina a data'}</strong></div>{has('settings.write')&&<button onClick={()=>setSettingsEdit('date')}>Editar</button>}</div>}<div className="top-actions"><button aria-label="Ajuda"><CircleHelp size={18}/><span>Ajuda</span></button>{onSignOut&&<button onClick={onSignOut} aria-label="Sair da conta" title="Sair da conta"><LogOut size={18}/><span>Sair</span></button>}</div></header>
       {error&&<div className="error-banner"><span>{error}</span><button onClick={refresh}>Tentar novamente</button><button aria-label="Fechar aviso" onClick={()=>setError('')}><X size={16}/></button></div>}
       <div className={`content ${viewAreas[view]&&!has(viewAreas[view]+'.write')?'read-only-content':''}`} onClickCapture={guardReadOnly}>
         {view==='dashboard'&&<>
@@ -135,7 +149,8 @@ function App({onSignOut,signedInUser}){
             <div className="agenda-actions"><button onClick={downloadTasks}><Download size={17}/>Baixar</button><button onClick={()=>window.print()}><Printer size={17}/>Imprimir</button></div>
           </section>
           <div className="agenda-layout">
-            <aside className="agenda-filters">
+            <button className="mobile-filter-toggle" onClick={()=>setMobileFilters(!mobileFilters)} aria-expanded={mobileFilters} aria-controls="agenda-filters">Filtros da agenda <span>{mobileFilters?'Fechar':'Abrir'}</span></button>
+            <aside id="agenda-filters" className={`agenda-filters ${mobileFilters?'mobile-open':''}`}>
               <section><h2>POR ESTADO</h2><button className={taskFilter==='done'?'selected':''} onClick={()=>setTaskFilter(taskFilter==='done'?'all':'done')}><i className="filter-dot complete"/>Completas<span>{doneCount}</span></button><button className={taskFilter==='pending'?'selected':''} onClick={()=>setTaskFilter(taskFilter==='pending'?'all':'pending')}><i className="filter-dot pending"/>Pendentes<span>{tasks.length-doneCount}</span></button></section>
               <section className="timeline-filter"><h2>POR DATA</h2>{taskPhases.map(phase=><button key={phase} className={taskPhaseFilter===phase?'selected':''} onClick={()=>setTaskPhaseFilter(taskPhaseFilter===phase?'all':phase)}><i className="filter-dot date-dot"/>{phase}<span>{tasks.filter(t=>t.phase===phase).length}</span></button>)}</section>
               <section><h2>POR CATEGORIA</h2><button className={taskCategoryFilter==='Essenciais'?'selected':''} onClick={()=>setTaskCategoryFilter(taskCategoryFilter==='Essenciais'?'all':'Essenciais')}>Essenciais<span>{tasks.filter(t=>t.essential).length}</span></button>{categoryOptions.map(category=><button key={category} className={taskCategoryFilter===category?'selected':''} onClick={()=>setTaskCategoryFilter(taskCategoryFilter===category?'all':category)}>{category}<span>{tasks.filter(t=>t.category===category).length}</span></button>)}</section>
