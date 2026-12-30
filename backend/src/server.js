@@ -273,14 +273,14 @@ async function initialize() {
   for(const table of ['settings','tasks','tables_plan','guests','expenses','vendors','wedding_timeline','payments','documents','decisions','app_users','app_sessions','app_profiles','app_migrations'])
     await pool.query(`ALTER TABLE ${table} ENABLE ROW LEVEL SECURITY`);
   await pool.query(`DO $$
-    DECLARE current_role text;
+    DECLARE restricted_role text;
     BEGIN
-      FOREACH current_role IN ARRAY ARRAY['anon','authenticated'] LOOP
-        IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname=current_role) THEN
-          EXECUTE format('REVOKE ALL ON ALL TABLES IN SCHEMA public FROM %I',current_role);
-          EXECUTE format('REVOKE ALL ON ALL SEQUENCES IN SCHEMA public FROM %I',current_role);
-          EXECUTE format('ALTER DEFAULT PRIVILEGES IN SCHEMA public REVOKE ALL ON TABLES FROM %I',current_role);
-          EXECUTE format('ALTER DEFAULT PRIVILEGES IN SCHEMA public REVOKE ALL ON SEQUENCES FROM %I',current_role);
+      FOREACH restricted_role IN ARRAY ARRAY['anon','authenticated'] LOOP
+        IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname=restricted_role) THEN
+          EXECUTE format('REVOKE ALL ON ALL TABLES IN SCHEMA public FROM %I',restricted_role);
+          EXECUTE format('REVOKE ALL ON ALL SEQUENCES IN SCHEMA public FROM %I',restricted_role);
+          EXECUTE format('ALTER DEFAULT PRIVILEGES IN SCHEMA public REVOKE ALL ON TABLES FROM %I',restricted_role);
+          EXECUTE format('ALTER DEFAULT PRIVILEGES IN SCHEMA public REVOKE ALL ON SEQUENCES FROM %I',restricted_role);
         END IF;
       END LOOP;
     END $$`);
