@@ -7,3 +7,8 @@ backend/node_modules
 uploads
 documents
 data
+backend/.env
+backend/.env.*
+*.dump
+*.tar.gz
+backups

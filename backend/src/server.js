@@ -4,7 +4,7 @@ import { createClient } from '@supabase/supabase-js';
 import helmet from 'helmet';
 import { rateLimit } from 'express-rate-limit';
 import { randomBytes, randomUUID } from 'node:crypto';
-import { access, mkdir, unlink, writeFile } from 'node:fs/promises';
+import { access, mkdir, readFile, unlink, writeFile } from 'node:fs/promises';
 import { constants as fsConstants } from 'node:fs';
 import path from 'node:path';
 import { CHECKLIST_VERSION, DEFAULT_WEDDING_TASKS, checklistDueDate } from './wedding-checklist.js';
@@ -42,6 +42,7 @@ app.use((req,res,next)=>{
 });
 app.use(express.json({ limit: '1mb' }));
 const documentsDir = process.env.DOCUMENTS_DIR || '/data/documents';
+const frontendDir = process.env.FRONTEND_DIR || '';
 const apiLimiter=rateLimit({windowMs:15*60*1000,limit:600,standardHeaders:'draft-8',legacyHeaders:false,message:{error:'Muitas solicitações. Tente novamente em alguns minutos.'}});
 const rsvpLimiter=rateLimit({windowMs:15*60*1000,limit:30,standardHeaders:'draft-8',legacyHeaders:false,message:{error:'Muitas tentativas. Aguarde alguns minutos e tente novamente.'}});
 const loginLimiter=rateLimit({windowMs:15*60*1000,limit:10,standardHeaders:'draft-8',legacyHeaders:false,message:{error:'Muitas tentativas de login. Aguarde alguns minutos e tente novamente.'}});
@@ -196,9 +197,15 @@ async function initialize() {
     if(storageDriver==='supabase'&&!supabaseUrl.startsWith('https://'))throw new Error('SUPABASE_URL deve usar HTTPS em produção.');
   }
   if(storageDriver==='local'){
+    if(process.env.REQUIRE_DOCUMENTS_VOLUME==='true'){
+      const mounts=await readFile('/proc/self/mountinfo','utf8');
+      if(!mounts.split('\n').some(line=>line.split(' ')[4]==='/data'))throw new Error('Monte o volume persistente de documentos em /data.');
+      if(!documentsDir.startsWith('/data/'))throw new Error('DOCUMENTS_DIR deve estar dentro de /data.');
+    }
     await mkdir(documentsDir,{recursive:true});
     await access(documentsDir,fsConstants.R_OK|fsConstants.W_OK);
   }
+  if(frontendDir)await access(path.join(frontendDir,'index.html'),fsConstants.R_OK);
   await pool.query(schema);
   await pool.query(`ALTER TABLE app_users ADD COLUMN IF NOT EXISTS display_name text NOT NULL DEFAULT '';
     ALTER TABLE app_users ADD COLUMN IF NOT EXISTS role text NOT NULL DEFAULT 'organizer';
@@ -736,6 +743,27 @@ app.get('/api/documents/:id/file',async(req,res,next)=>{
     res.download(path.join(documentsDir,document.storage_name),document.original_name);
   }catch(error){next(error)}
 });
+// Temporarily enabled only for an administrator during a controlled migration.
+app.post('/api/documents/:id/restore-file',express.raw({type:[...allowedDocuments.keys()],limit:'8mb'}),async(req,res,next)=>{
+  if(process.env.ENABLE_DOCUMENT_RESTORE!=='true'||storageDriver!=='local')return res.sendStatus(404);
+  if(!can(req.authUser,'access.manage'))return res.status(403).json({error:'Apenas administradores podem restaurar arquivos.'});
+  try{
+    const {rows:[doc]}=await pool.query('SELECT storage_name,mime_type,file_size FROM documents WHERE id=$1',[req.params.id]);
+    if(!doc)return res.sendStatus(404);
+    const mime=String(req.headers['content-type']||'').split(';')[0];
+    if(!/^[0-9a-f-]{36}\.(pdf|jpg|png|webp|docx)$/i.test(doc.storage_name)||mime!==doc.mime_type||
+      !Buffer.isBuffer(req.body)||req.body.length!==doc.file_size||!hasDocumentSignature(req.body,mime))
+      return res.status(400).json({error:'O arquivo não corresponde ao documento cadastrado.'});
+    const file=path.join(documentsDir,doc.storage_name);
+    try{await writeFile(file,req.body,{flag:'wx',mode:0o600})}catch(error){
+      if(error.code==='EEXIST')return res.status(409).json({error:'Arquivo já existe.'});
+      throw error;
+    }
+    try{await pool.query("UPDATE documents SET storage_provider='local' WHERE id=$1",[req.params.id])}
+    catch(error){await unlink(file).catch(()=>{});throw error}
+    res.status(201).json({ok:true});
+  }catch(error){next(error)}
+});
 app.delete('/api/documents/:id',async(req,res,next)=>{
   try{
     const {rows:[document]}=await pool.query('SELECT storage_name,storage_provider FROM documents WHERE id=$1',[req.params.id]);
@@ -780,6 +808,12 @@ for (const [name, config] of Object.entries(resources)) {
     try{const result=await pool.query(`DELETE FROM ${config.table} WHERE id=$1`,[req.params.id]);if(!result.rowCount)return res.status(404).json({error:'Registro não encontrado'});res.status(204).end();}
     catch(error){next(error);}
   });
+}
+
+if(frontendDir){
+  const serve=express.static(frontendDir,{index:'index.html',dotfiles:'deny'});
+  app.use((req,res,next)=>req.path.startsWith('/api/')?next():serve(req,res,next));
+  app.get('/rsvp/:token',(_req,res)=>res.sendFile(path.join(frontendDir,'index.html')));
 }
 
 app.use((error,_req,res,_next)=>{
