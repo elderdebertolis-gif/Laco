@@ -7,6 +7,16 @@ const context = new AsyncLocalStorage();
 const legacyId = '00000000-0000-4000-8000-000000000001';
 const dataTables = ['settings','tasks','tables_plan','guests','expenses','vendors','wedding_timeline','payments','documents','decisions'];
 const scopedTables = [...dataTables,'tenant_profiles','tenant_members','tenant_invites'];
+const scopedIdentifier = new RegExp('(?<![\\w.])(' + scopedTables.join('|') + ')(?![\\w])','g');
+
+// Use views in the existing public schema. Managed PostgreSQL accounts may
+// own their tables without having CREATE permission on the database itself.
+function scopedQuery(client,sql,values){
+  // Keep SQL string literals and quoted column aliases unchanged.
+  const query=sql.split(/('(?:''|[^'])*'|"(?:""|[^"])*")/g)
+    .map((part,i)=>i%2?part:part.replace(scopedIdentifier,'public.laco_tenant_$1')).join('');
+  return client.query(query,values);
+}
 
 export const withTenant = (id, fn) => context.run(id, fn);
 
@@ -18,10 +28,10 @@ export function tenantPool(db) {
     if (!id) throw new Error('Tenant context required');
     const client = await db.connect();
     try {
-      await client.query("SELECT set_config('app.tenant_id',$1,false), set_config('search_path','laco_scope,public',false)", [id]);
+      await client.query("SELECT set_config('app.tenant_id',$1,false)", [id]);
     } catch (error) { client.release(true); throw error; }
     return {
-      query: (...args) => client.query(...args),
+      query: (sql,values) => scopedQuery(client,sql,values),
       release: () => {
         // Discard the connection if a transaction was left open or reset fails.
         client.query('ROLLBACK').then(() => client.query('RESET ALL')).then(
@@ -117,7 +127,6 @@ export async function migrateTenancy(db) {
       await client.query('ALTER TABLE public.app_sessions ALTER COLUMN tenant_id SET NOT NULL');
       await client.query("INSERT INTO public.app_migrations (id) VALUES ('tenancy-v1')");
     }
-    await client.query('CREATE SCHEMA IF NOT EXISTS laco_scope');
     for (const table of scopedTables) {
       await client.query(`ALTER TABLE public.${table} ENABLE ROW LEVEL SECURITY`);
       const policy=await client.query(`SELECT 1 FROM pg_policies WHERE schemaname='public'
@@ -125,7 +134,7 @@ export async function migrateTenancy(db) {
       if(!policy.rowCount)await client.query(`CREATE POLICY tenant_isolation ON public.${table}
         USING (tenant_id = nullif(current_setting('app.tenant_id',true),'')::uuid)
         WITH CHECK (tenant_id = nullif(current_setting('app.tenant_id',true),'')::uuid)`);
-      await client.query(`CREATE OR REPLACE VIEW laco_scope.${table} AS SELECT * FROM public.${table}
+      await client.query(`CREATE OR REPLACE VIEW public.laco_tenant_${table} AS SELECT * FROM public.${table}
         WHERE tenant_id = nullif(current_setting('app.tenant_id',true),'')::uuid WITH LOCAL CHECK OPTION`);
     }
     await client.query('COMMIT');
@@ -139,7 +148,7 @@ export async function createTenant(client, name, userId) {
   await seedProfiles(client,id);
   await client.query("INSERT INTO public.tenant_members (tenant_id,user_id,role) VALUES ($1,$2,'admin')",[id,userId]);
   // The caller owns the transaction, including the initial checklist.
-  await client.query("SELECT set_config('app.tenant_id',$1,true), set_config('search_path','laco_scope,public',true)",[id]);
-  await seedChecklist(client);
+  await client.query("SELECT set_config('app.tenant_id',$1,true)",[id]);
+  await seedChecklist({query:(sql,values)=>scopedQuery(client,sql,values)});
   return id;
 }
