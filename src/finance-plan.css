@@ -50,6 +50,17 @@
 .plan-history{margin:14px 0;padding:12px;background:#f0f4ef;border-radius:9px;font-size:13px;color:#405b49}
 .plan-history p{margin:5px 0}
 .plan-form>.primary{margin-top:8px}
+.plan-pix-field{display:grid;gap:5px}
+.pix-key-copy button{
+  display:inline-flex;align-items:center;gap:5px;border:1px solid #cddbd0;border-radius:7px;
+  background:#f1f6f1;color:#385a42;padding:5px 8px;font:600 12px "DM Sans",sans-serif;cursor:pointer
+}
+.pix-key-copy label{display:grid;gap:4px;font-size:12px;margin-top:5px}
+.pix-key-copy input{width:100%;min-width:0}
+.payment-pix{display:flex;align-items:center;flex-wrap:wrap;gap:5px 8px;margin-top:5px}
+.payment-pix>small{overflow-wrap:anywhere}
+.payment-pix .pix-key-copy label{width:100%}
+.pix-key-copy .sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 @media(max-width:600px){
   .plan-modal{max-height:calc(100dvh - 12px)}
   .plan-step{padding:11px}

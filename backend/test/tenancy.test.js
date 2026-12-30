@@ -63,7 +63,7 @@ test('casamentos isolados, convites e sessões', { skip: process.env.ALLOW_LOCAL
     }});
     assert.equal(vendor.status,201,JSON.stringify(vendor.data));
     const planPath='/payment-plans/vendor/'+vendor.data.id;
-    const financials={total:6920,openingPaid:125,method:'Pix',notes:''};
+    const financials={total:6920,openingPaid:125,method:'Pix',notes:'',pixKey:'pix-teste@example.test'};
     const installments=[
       {kind:'entry',amount:2000,dueDate:'2027-01-10',paid:true},
       {kind:'installment',amount:2397.50,dueDate:'2027-02-10',description:'Parcela 1/2'},
@@ -76,6 +76,10 @@ test('casamentos isolados, convites e sessões', { skip: process.env.ALLOW_LOCAL
     const payments=finance.data.payments.filter(p=>p.vendorId===vendor.data.id);
     assert.equal(payments.length,3);
     assert.equal(Number(finance.data.vendors.find(v=>v.id===vendor.data.id).paidAmount),2125);
+    assert.equal(finance.data.vendors.find(v=>v.id===vendor.data.id).pixKey,'pix-teste@example.test');
+    assert.equal((await call(planPath,{method:'PATCH',token:a.token,body:{
+      installments,financials:{...financials,pixKey:'x'.repeat(201)},
+    }})).status,400);
     assert.equal(payments.filter(p=>p.paidAt).length,1);
     const pending=payments.filter(p=>!p.paidAt);
     const revised=pending.map(p=>({id:p.id,kind:'installment',amount:p.amount,dueDate:p.dueDate,description:p.description}));
@@ -83,6 +87,9 @@ test('casamentos isolados, convites e sessões', { skip: process.env.ALLOW_LOCAL
     const after=await call('/bootstrap',{token:a.token});
     assert.equal(Number(after.data.vendors.find(v=>v.id===vendor.data.id).paidAmount),2125);
     assert.equal(after.data.payments.filter(p=>p.vendorId===vendor.data.id).length,3);
+    const {pixKey:ignoredPixKey,...legacyFinancials}=financials;
+    assert.equal((await call(planPath,{method:'PATCH',token:a.token,body:{installments:revised,financials:legacyFinancials}})).status,200);
+    assert.equal((await call('/bootstrap',{token:a.token})).data.vendors.find(v=>v.id===vendor.data.id).pixKey,'pix-teste@example.test');
     assert.equal((await call(planPath,{method:'PATCH',token:a.token,body:{
       installments:[{kind:'installment',amount:9999,dueDate:'2027-04-10'}],financials,
     }})).status,400);

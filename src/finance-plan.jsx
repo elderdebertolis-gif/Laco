@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { CalendarDays, Check, Plus, Trash2, X } from 'lucide-react';
 import { api } from './api.js';
+import { PixKeyCopy } from './pix-key.jsx';
 
 const currency=n=>Number(n||0).toLocaleString('pt-BR',{style:'currency',currency:'BRL'});
 const cents=n=>Math.round(Number(n||0)*100);
@@ -27,6 +28,7 @@ function PlanEditor({target,payments,onSave,onDirty}){
   }));
   const [contract,setContract]=useState(String(target.total));
   const [method,setMethod]=useState(target.method||'A combinar'),[notes,setNotes]=useState(target.notes||'');
+  const [pixKey,setPixKey]=useState(target.pixKey||'');
   const [hasEntry,setHasEntry]=useState(Boolean(pendingEntry));
   const [entry,setEntry]=useState(()=>({id:pendingEntry?.id,amount:pendingEntry?String(pendingEntry.amount):'',
     dueDate:pendingEntry?String(pendingEntry.dueDate).slice(0,10):today(),paid:false}));
@@ -74,7 +76,7 @@ function PlanEditor({target,payments,onSave,onDirty}){
     setBusy(true);
     try{
       await api(`/payment-plans/${target.type}/${target.id}`,{method:'PATCH',body:JSON.stringify({
-        installments,financials:{total:contract,openingPaid:(opening/100).toFixed(2),method,notes},
+        installments,financials:{total:contract,openingPaid:(opening/100).toFixed(2),method,notes,pixKey},
       })});
       await onSave();
     }catch(reason){setError(reason.message)}finally{setBusy(false)}
@@ -90,6 +92,11 @@ function PlanEditor({target,payments,onSave,onDirty}){
       <div className="plan-financial-fields">
         <label>Valor total (R$)<input required type="number" min="0" step="0.01" value={contract} onChange={e=>change(setContract)(e.target.value)}/></label>
         {target.type==='vendor'&&<label>Forma de pagamento<select value={method} onChange={e=>change(setMethod)(e.target.value)}>{['A combinar','Pix','Boleto','Transferência ou depósito','Cartão de crédito','Cartão de débito','Dinheiro','Outro'].map(v=><option key={v}>{v}</option>)}</select></label>}
+        {target.type==='vendor'&&method==='Pix'&&<div className="plan-wide plan-pix-field">
+          <label>Chave Pix do fornecedor (opcional)<input value={pixKey} maxLength={200} onChange={e=>change(setPixKey)(e.target.value)} placeholder="CPF, CNPJ, e-mail, telefone ou chave aleatória"/></label>
+          <small className="plan-hint">A chave ficará salva neste fornecedor para os próximos pagamentos.</small>
+          <PixKeyCopy key={pixKey} value={pixKey.trim()}/>
+        </div>}
         {target.type==='vendor'&&<label className="plan-wide">Observações<input value={notes} maxLength={1000} onChange={e=>change(setNotes)(e.target.value)} placeholder="Condições combinadas (opcional)"/></label>}
       </div>
     </section>
@@ -133,7 +140,7 @@ function PlanEditor({target,payments,onSave,onDirty}){
 }
 
 export function PaymentPlanModal({vendors=[],expenses=[],payments=[],close,onSaved,initialTarget=''}){
-  const targets=[...vendors.map(v=>({type:'vendor',id:v.id,name:v.name,total:Number(v.contractAmount||0),paid:Number(v.paidAmount||0),method:v.paymentMethod,notes:v.paymentNotes})),
+  const targets=[...vendors.map(v=>({type:'vendor',id:v.id,name:v.name,total:Number(v.contractAmount||0),paid:Number(v.paidAmount||0),method:v.paymentMethod,notes:v.paymentNotes,pixKey:v.pixKey})),
     ...expenses.map(v=>({type:'expense',id:v.id,name:v.name,total:Number(v.amount||0),paid:Number(v.paid||0)}))];
   const [selected,setSelected]=useState(()=>initialTarget||(targets[0]?`${targets[0].type}:${targets[0].id}`:''));
   const [dirty,setDirty]=useState(false);

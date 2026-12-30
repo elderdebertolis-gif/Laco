@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { CalendarClock, CheckCircle2, Filter, Plus, Trash2 } from 'lucide-react';
+import { PixKeyCopy } from './pix-key.jsx';
 
 const today=()=>new Date().toISOString().slice(0,10);
 const money=value=>Number(value||0).toLocaleString('pt-BR',{style:'currency',currency:'BRL'});
@@ -9,6 +10,7 @@ const categoryKey=value=>String(value||'Sem categoria').trim().replace(/\s+/g,' 
 export function PaymentsPanel({payments=[],vendors=[],expenses=[],onAdd,onPaid,onDelete}){
   const [status,setStatus]=useState('all'),[category,setCategory]=useState(''),[supplier,setSupplier]=useState('');
   const vendorCategories=new Map(vendors.map(v=>[String(v.id),v.category]));
+  const vendorsById=new Map(vendors.map(v=>[String(v.id),v]));
   const expenseCategories=new Map(expenses.map(e=>[String(e.id),e.category]));
   const getCategory=p=>(p.targetType==='vendor'?vendorCategories.get(String(p.vendorId)):expenseCategories.get(String(p.expenseId)))||'Sem categoria';
   const categoryNames=new Map();
@@ -56,9 +58,13 @@ export function PaymentsPanel({payments=[],vendors=[],expenses=[],onAdd,onPaid,o
     </div>
     <div className="payment-list">{filtered.length?filtered.map(payment=>{
       const late=overdue(payment);
+      const vendor=payment.targetType==='vendor'?vendorsById.get(String(payment.vendorId)):null;
+      const pixKey=!payment.paidAt&&vendor?.paymentMethod==='Pix'?vendor.pixKey:'';
       return <article className={'payment-row'+(payment.paidAt?' is-paid':late?' is-overdue':'')} key={payment.id}>
         <div className="payment-date"><CalendarClock size={16}/><span>{formatDate(payment.dueDate)}</span></div>
-        <div className="payment-target"><strong>{payment.targetName||'Despesa'}</strong><small>{payment.description||(payment.targetType==='vendor'?'Parcela de fornecedor':'Parcela de despesa')}</small></div>
+        <div className="payment-target"><strong>{payment.targetName||'Despesa'}</strong><small>{payment.description||(payment.targetType==='vendor'?'Parcela de fornecedor':'Parcela de despesa')}</small>
+          {pixKey&&<div className="payment-pix"><small>Pix · {pixKey}</small><PixKeyCopy value={pixKey}/></div>}
+        </div>
         <strong className="payment-amount">{money(payment.amount)}</strong>
         {payment.paidAt?<span className="payment-state"><CheckCircle2 size={15}/>Pago</span>:<>
           <span className={'payment-state'+(late?' late':'')}>{late?'Vencido':'A pagar'}</span>

@@ -281,6 +281,7 @@ async function initialize() {
     ALTER TABLE vendors ADD COLUMN IF NOT EXISTS paid_amount numeric(12,2) NOT NULL DEFAULT 0 CHECK (paid_amount >= 0);
     ALTER TABLE vendors ADD COLUMN IF NOT EXISTS payment_method text NOT NULL DEFAULT 'A combinar';
     ALTER TABLE vendors ADD COLUMN IF NOT EXISTS payment_notes text NOT NULL DEFAULT '';
+    ALTER TABLE vendors ADD COLUMN IF NOT EXISTS pix_key text NOT NULL DEFAULT '';
     ALTER TABLE vendors ADD COLUMN IF NOT EXISTS installment_count integer NOT NULL DEFAULT 1;
     ALTER TABLE vendors ADD COLUMN IF NOT EXISTS first_payment_date date;
     ALTER TABLE payments ADD COLUMN IF NOT EXISTS source text NOT NULL DEFAULT 'manual';
@@ -322,7 +323,7 @@ const resources = {
   tasks: { table: 'tasks', fields: { title: 'title', category: 'category', date: 'due_date', done: 'done', phase: 'timeline_group', essential: 'is_essential', providerCategory: 'provider_category', vendorId: 'vendor_id', assignedTo: 'assigned_to', notes: 'notes' }, columns: 'id,title,category,due_date AS date,done,timeline_group AS phase,is_essential AS essential,provider_category AS "providerCategory",vendor_id AS "vendorId",assigned_to AS "assignedTo",notes,action_key AS "actionKey"' },
   guests: { table: 'guests', fields: { name: 'name', group: 'group_name', status: 'status', diet: 'diet', tableId: 'table_id', phone: 'phone', accessibility: 'accessibility', plusOneName: 'plus_one_name', rsvpDeadline: 'rsvp_deadline', rsvpToken: 'rsvp_token' }, columns: 'id,name,group_name AS "group",status,diet,table_id AS "tableId",phone,accessibility,plus_one_name AS "plusOneName",rsvp_deadline::text AS "rsvpDeadline",rsvp_token AS "rsvpToken"' },
   expenses: { table: 'expenses', fields: { name: 'name', category: 'category', amount: 'amount', paid: 'paid' }, columns: 'id,name,category,amount,paid' },
-  vendors: { table: 'vendors', fields: { name: 'name', category: 'category', contact: 'contact', status: 'status', contractAmount: 'contract_amount', paidAmount: 'paid_amount', paymentMethod: 'payment_method', paymentNotes: 'payment_notes', installmentCount: 'installment_count', firstPaymentDate: 'first_payment_date' }, columns: 'id,name,category,contact,status,contract_amount AS "contractAmount",paid_amount AS "paidAmount",payment_method AS "paymentMethod",payment_notes AS "paymentNotes",installment_count AS "installmentCount",first_payment_date::text AS "firstPaymentDate"' },
+  vendors: { table: 'vendors', fields: { name: 'name', category: 'category', contact: 'contact', status: 'status', contractAmount: 'contract_amount', paidAmount: 'paid_amount', paymentMethod: 'payment_method', paymentNotes: 'payment_notes', pixKey: 'pix_key', installmentCount: 'installment_count', firstPaymentDate: 'first_payment_date' }, columns: 'id,name,category,contact,status,contract_amount AS "contractAmount",paid_amount AS "paidAmount",payment_method AS "paymentMethod",payment_notes AS "paymentNotes",pix_key AS "pixKey",installment_count AS "installmentCount",first_payment_date::text AS "firstPaymentDate"' },
   tables: { table: 'tables_plan', fields: { name: 'name', seats: 'seats' }, columns: 'id,name,seats' },
   timeline: { table: 'wedding_timeline', fields: { time: 'event_time', title: 'title', location: 'location', notes: 'notes', assignedTo: 'assigned_to', vendorId: 'vendor_id' }, columns: 'id,to_char(event_time,\'HH24:MI\') AS time,title,location,notes,assigned_to AS "assignedTo",vendor_id AS "vendorId"' },
 };
@@ -531,6 +532,7 @@ function splitInstallments(value,count){
   const cents=Math.round(Number(value)*100),base=Math.floor(cents/count),extra=cents%count;
   return Array.from({length:count},(_,index)=>(base+(index<extra?1:0))/100);
 }
+const validPixKey=value=>value===undefined||(typeof value==='string'&&value.trim().length<=200&&!/[\u0000-\u001f\u007f]/.test(value));
 async function replaceVendorPlan(client,vendor){
   const custom=await client.query("SELECT 1 FROM payments WHERE vendor_id=$1 AND source IN ('custom-plan','entry-plan') LIMIT 1",[vendor.id]);
   if(custom.rowCount){
@@ -559,16 +561,18 @@ app.post('/api/vendors',async(req,res,next)=>{
   const body=req.body;
   const contractAmount=Number(body.contractAmount||0),paidAmount=Number(body.paidAmount||0),installmentCount=Number(body.installmentCount||1);
   if(!body.name||!body.category)return res.status(400).json({error:'Informe o nome e a categoria do fornecedor.'});
+  if(!validPixKey(body.pixKey))return res.status(400).json({error:'Informe uma chave Pix válida de até 200 caracteres.'});
   if(!Number.isFinite(contractAmount)||!Number.isFinite(paidAmount)||contractAmount<0||paidAmount<0||paidAmount>contractAmount)return res.status(400).json({error:'Revise os valores do contrato e do que já foi pago.'});
   if(!Number.isInteger(installmentCount)||installmentCount<1||installmentCount>60)return res.status(400).json({error:'Escolha de 1 a 60 parcelas.'});
   const client=await pool.connect();
   try{
     await client.query('BEGIN');
-    const {rows:[vendor]}=await client.query(`INSERT INTO vendors (name,category,contact,status,contract_amount,paid_amount,payment_method,payment_notes,installment_count,first_payment_date) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING ${resources.vendors.columns}`,[String(body.name).trim(),body.category,body.contact||'',body.status||'Em negociação',contractAmount,paidAmount,body.paymentMethod||'A combinar',body.paymentNotes||'',installmentCount,body.firstPaymentDate||null]);
+    const {rows:[vendor]}=await client.query(`INSERT INTO vendors (name,category,contact,status,contract_amount,paid_amount,payment_method,payment_notes,installment_count,first_payment_date,pix_key) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING ${resources.vendors.columns}`,[String(body.name).trim(),body.category,body.contact||'',body.status||'Em negociação',contractAmount,paidAmount,body.paymentMethod||'A combinar',body.paymentNotes||'',installmentCount,body.firstPaymentDate||null,(body.pixKey||'').trim()]);
     await replaceVendorPlan(client,vendor);await client.query('COMMIT');res.status(201).json(vendor);
   }catch(error){await client.query('ROLLBACK');if(error.status)return res.status(error.status).json({error:error.message});next(error)}finally{client.release()}
 });
 app.patch('/api/vendors/:id',async(req,res,next)=>{
+  if(!validPixKey(req.body?.pixKey))return res.status(400).json({error:'Informe uma chave Pix válida de até 200 caracteres.'});
   const client=await pool.connect();
   try{
     await client.query('BEGIN');
@@ -581,7 +585,7 @@ app.patch('/api/vendors/:id',async(req,res,next)=>{
     next.contract_amount=Number(next.contract_amount||0);next.paid_amount=Number(next.paid_amount||0);next.installment_count=Number(next.installment_count||1);
     if(next.paid_amount>next.contract_amount||next.contract_amount<0||next.paid_amount<0){await client.query('ROLLBACK');return res.status(400).json({error:'Revise os valores do contrato e do que já foi pago.'})}
     if(!Number.isInteger(next.installment_count)||next.installment_count<1||next.installment_count>60){await client.query('ROLLBACK');return res.status(400).json({error:'Escolha de 1 a 60 parcelas.'})}
-    const values=entries.map(([key,column])=>['contract_amount','paid_amount','installment_count'].includes(column)?Number(req.body[key]||0):req.body[key]);
+    const values=entries.map(([key,column])=>['contract_amount','paid_amount','installment_count'].includes(column)?Number(req.body[key]||0):column==='pix_key'?req.body[key].trim():req.body[key]);
     const sets=entries.map(([,column],index)=>`${column}=$${index+1}`);values.push(req.params.id);
     const {rows:[vendor]}=await client.query(`UPDATE vendors SET ${sets.join(',')} WHERE id=$${values.length} RETURNING ${resources.vendors.columns}`,values);
     const currentDate=current.first_payment_date?String(current.first_payment_date).slice(0,10):null,nextDate=next.first_payment_date?String(next.first_payment_date).slice(0,10):null;
@@ -592,8 +596,9 @@ app.patch('/api/vendors/:id',async(req,res,next)=>{
 });
 
 app.post('/api/tasks/:id/provider', async (req,res,next) => {
-  const { name,category,contact='',status='Em negociação',contractAmount=0,paidAmount=0,paymentMethod='A combinar',paymentNotes='',installmentCount=1,firstPaymentDate=null } = req.body;
+  const { name,category,contact='',status='Em negociação',contractAmount=0,paidAmount=0,paymentMethod='A combinar',paymentNotes='',pixKey='',installmentCount=1,firstPaymentDate=null } = req.body;
   if (!name || !category) return res.status(400).json({ error:'Informe o nome e a categoria do fornecedor.' });
+  if(!validPixKey(pixKey))return res.status(400).json({error:'Informe uma chave Pix válida de até 200 caracteres.'});
   if (Number(paidAmount) > Number(contractAmount)) return res.status(400).json({ error:'O valor já pago não pode superar o valor do contrato.' });
   if (!Number.isInteger(Number(installmentCount))||Number(installmentCount)<1||Number(installmentCount)>60) return res.status(400).json({error:'Escolha de 1 a 60 parcelas.'});
   const client = await pool.connect();
@@ -604,9 +609,9 @@ app.post('/api/tasks/:id/provider', async (req,res,next) => {
       await client.query('ROLLBACK');
       return res.status(404).json({ error:'Tarefa não encontrada.' });
     }
-    const vendor = await client.query(`INSERT INTO vendors (name,category,contact,status,contract_amount,paid_amount,payment_method,payment_notes,installment_count,first_payment_date)
-      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING ${resources.vendors.columns}`,
-    [name,category,contact,status,Number(contractAmount),Number(paidAmount),paymentMethod,paymentNotes,Number(installmentCount),firstPaymentDate]);
+    const vendor = await client.query(`INSERT INTO vendors (name,category,contact,status,contract_amount,paid_amount,payment_method,payment_notes,installment_count,first_payment_date,pix_key)
+      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING ${resources.vendors.columns}`,
+    [name,category,contact,status,Number(contractAmount),Number(paidAmount),paymentMethod,paymentNotes,Number(installmentCount),firstPaymentDate,pixKey.trim()]);
     await replaceVendorPlan(client,vendor.rows[0]);
     await client.query('UPDATE tasks SET vendor_id=$1 WHERE id=$2',[vendor.rows[0].id,req.params.id]);
     await client.query('COMMIT');
@@ -658,6 +663,7 @@ app.patch('/api/payment-plans/:type/:id',async(req,res,next)=>{
   const ids=normalized.filter(p=>p.id!==null).map(p=>p.id);
   if(new Set(ids).size!==ids.length)return invalid('Há parcelas duplicadas.');
   if(normalized.some(p=>p.paid)&&!req.body?.financials)return invalid('Informe os dados financeiros ao registrar a entrada paga.');
+  if(!validPixKey(req.body?.financials?.pixKey))return invalid('Informe uma chave Pix válida de até 200 caracteres.');
   const [table,owner,totalColumn,paidColumn]=config,client=await pool.connect();
   try{
     await client.query('BEGIN');
@@ -696,8 +702,8 @@ app.patch('/api/payment-plans/:type/:id',async(req,res,next)=>{
       else await client.query(`INSERT INTO payments (${owner},amount,due_date,description,source,paid_at) VALUES ($1,$2,$3,$4,$5,CASE WHEN $6 THEN $3::date::timestamptz ELSE NULL END)`,[id,p.amount,p.date,description,source,p.paid]);
     }
     if(financials&&type==='vendor')await client.query(
-      'UPDATE vendors SET contract_amount=$1,paid_amount=$2,payment_method=$3,payment_notes=$4 WHERE id=$5',
-      [totalCents/100,paidCents/100,String(financials.method||'A combinar').slice(0,80),String(financials.notes||'').slice(0,1000),id]);
+      'UPDATE vendors SET contract_amount=$1,paid_amount=$2,payment_method=$3,payment_notes=$4,pix_key=COALESCE($5,pix_key) WHERE id=$6',
+      [totalCents/100,paidCents/100,String(financials.method||'A combinar').slice(0,80),String(financials.notes||'').slice(0,1000),financials.pixKey===undefined?null:financials.pixKey.trim(),id]);
     if(financials&&type==='expense')await client.query('UPDATE expenses SET amount=$1,paid=$2 WHERE id=$3',[totalCents/100,paidCents/100,id]);
     await client.query('COMMIT');res.json({ok:true});
   }catch(error){await client.query('ROLLBACK');next(error)}finally{client.release()}
