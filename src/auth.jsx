@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { LockKeyhole, LogIn, LogOut, ShieldCheck } from 'lucide-react';
-import { authenticatedFetch, createFirstUser, getSessionToken, publicApiFetch, signIn, signOut } from './api.js';
+import { acceptInvite, authenticatedFetch, createFirstUser, getSessionToken, publicApiFetch, registerSpace, signIn, signOut, switchSpace } from './api.js';
 
 function AuthCard({ eyebrow, title, children, icon = ShieldCheck }) {
   const Icon = icon;
@@ -13,8 +13,8 @@ function AuthCard({ eyebrow, title, children, icon = ShieldCheck }) {
   </section></main>;
 }
 
-function LoginForm({ message = '', onLogin }) {
-  const [email, setEmail] = useState('elder.debertolis@gmail.com');
+function LoginForm({ message = '', onLogin, onRegister }) {
+  const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -41,7 +41,36 @@ function LoginForm({ message = '', onLogin }) {
       <label>Senha<input type="password" autoComplete="current-password" value={password} onChange={event => setPassword(event.target.value)} required/></label>
       <button className="primary" type="submit" disabled={busy}><LogIn size={16}/>{busy ? 'Verificando…' : 'Entrar'}</button>
     </form>
-    <p className="auth-footnote"><ShieldCheck size={14}/>O acesso é privado e não há cadastro público.</p>
+    <p className="auth-footnote"><ShieldCheck size={14}/>Cada casamento tem um espaço privado.</p>
+    <button className="auth-link" type="button" onClick={onRegister}>Criar espaço para um casamento</button>
+  </AuthCard>;
+}
+
+function SpaceForm({ inviteToken, onCreated, onBack }) {
+  const [name,setName]=useState(''),[email,setEmail]=useState(''),[spaceName,setSpaceName]=useState('');
+  const [password,setPassword]=useState(''),[confirm,setConfirm]=useState(''),[error,setError]=useState(''),[busy,setBusy]=useState(false);
+  const submit=async event=>{
+    event.preventDefault();setError('');
+    if(password!==confirm){setError('As senhas não conferem.');return}
+    setBusy(true);
+    try{
+      const user=inviteToken?await acceptInvite(inviteToken,name.trim(),password):await registerSpace(name.trim(),email.trim(),password,spaceName.trim());
+      if(inviteToken)window.history.replaceState({},'',window.location.pathname);
+      onCreated(user);
+    }catch(reason){setError(reason.message)}finally{setBusy(false)}
+  };
+  return <AuthCard eyebrow={inviteToken?'CONVITE':'NOVO ESPAÇO'} title={inviteToken?'Aceitar convite':'Crie seu espaço'} icon={LockKeyhole}>
+    <p className="auth-description">{inviteToken?'Use a senha da sua conta existente ou crie uma conta para entrar no casamento.':'Seu casamento terá dados e acessos separados dos demais.'}</p>
+    {error&&<p className="auth-message" role="alert">{error}</p>}
+    <form className="auth-form" onSubmit={submit}>
+      <label>Seu nome<input value={name} onChange={e=>setName(e.target.value)} maxLength={100} required={!inviteToken}/></label>
+      {!inviteToken&&<><label>E-mail<input type="email" autoComplete="username" value={email} onChange={e=>setEmail(e.target.value)} required/></label>
+        <label>Nome do casamento<input placeholder="Ex. Ana e Bruno" value={spaceName} onChange={e=>setSpaceName(e.target.value)} maxLength={120} required/></label></>}
+      <label>Senha<input type="password" autoComplete="new-password" value={password} onChange={e=>setPassword(e.target.value)} minLength={12} maxLength={128} required/><small className="auth-hint">Use pelo menos 12 caracteres.</small></label>
+      <label>Repita a senha<input type="password" autoComplete="new-password" value={confirm} onChange={e=>setConfirm(e.target.value)} required/></label>
+      <button className="primary" disabled={busy}>{busy?'Aguarde…':inviteToken?'Entrar no espaço':'Criar espaço'}</button>
+    </form>
+    <button className="auth-link" type="button" onClick={onBack}>Voltar ao login</button>
   </AuthCard>;
 }
 
@@ -82,6 +111,8 @@ export function AuthGate({ children }) {
   const [gate, setGate] = useState('loading');
   const [canSetup,setCanSetup]=useState(false);
   const [message, setMessage] = useState('');
+  const [inviteToken,setInviteToken]=useState(()=>new URLSearchParams(window.location.search).get('convite'));
+  const [register,setRegister]=useState(false);
 
   useEffect(() => {
     let active = true;
@@ -104,7 +135,7 @@ export function AuthGate({ children }) {
         const status = await response.json();
         if (active) {
           setCanSetup(Boolean(status.canSetup));
-          setGate(status.configured ? 'signed-out' : status.canSetup ? 'first-setup' : 'unconfigured');
+          setGate('signed-out');
         }
       } catch {
         if (active) {
@@ -151,7 +182,11 @@ export function AuthGate({ children }) {
     return ()=>{window.removeEventListener('laco:profile-updated',refreshProfile);window.removeEventListener('focus',refreshProfile)};
   },[]);
 
-  const handleLogin = nextUser => { setMessage(''); setUser(nextUser); setSession(true); };
+  const handleLogin = nextUser => { setMessage(''); setInviteToken(null); setRegister(false); setUser(nextUser); setSession(true); };
+  const handleSwitch=async tenantId=>{
+    const nextUser=await switchSpace(tenantId);
+    setUser(nextUser);
+  };
   const handleSignOut = async () => {
     await signOut().catch(() => {});
     setSession(null);
@@ -160,14 +195,16 @@ export function AuthGate({ children }) {
     setGate('signed-out');
   };
   if (!ready || gate === 'loading' || gate === 'checking') return <main className="auth-page"><div className="auth-loading"><div className="brand-mark">laço<i>✦</i></div><p>Verificando o acesso seguro…</p></div></main>;
+  if(inviteToken)return <SpaceForm inviteToken={inviteToken} onCreated={handleLogin} onBack={()=>{setInviteToken(null);window.history.replaceState({},'',window.location.pathname)}}/>;
   if (gate === 'first-setup'&&canSetup) return <FirstUserForm onCreated={handleLogin}/>;
   if (gate === 'unconfigured') return <AuthCard eyebrow="CONFIGURAÇÃO NECESSÁRIA" title="O acesso seguro ainda não está conectado" icon={LockKeyhole}>
     <p className="auth-description">Crie a primeira conta configurando INITIAL_ADMIN_EMAIL e INITIAL_ADMIN_PASSWORD no ambiente do servidor. O login usa o Node e o PostgreSQL do app; não precisa de projeto Supabase.</p>
   </AuthCard>;
-  if (gate === 'signed-out') return <LoginForm message={message} onLogin={handleLogin}/>;
+  if (gate === 'signed-out'&&(register||inviteToken)) return <SpaceForm inviteToken={inviteToken} onCreated={handleLogin} onBack={()=>{setRegister(false);setInviteToken(null);window.history.replaceState({},'',window.location.pathname)}}/>;
+  if (gate === 'signed-out') return <LoginForm message={message} onLogin={handleLogin} onRegister={()=>setRegister(true)}/>;
   if (gate === 'blocked') return <AuthCard eyebrow="ACESSO BLOQUEADO" title="Não foi possível abrir este espaço" icon={LockKeyhole}>
     <p className="auth-message" role="alert">{message || 'A conta não foi autorizada.'}</p>
     <button className="primary auth-retry" onClick={handleSignOut}><LogOut size={16}/>Sair e tentar outra conta</button>
   </AuthCard>;
-  return React.cloneElement(children, { onSignOut: handleSignOut, signedInUser:user });
+  return React.cloneElement(children, { key:user?.tenantId, onSignOut: handleSignOut, signedInUser:user, onSwitchSpace:handleSwitch });
 }

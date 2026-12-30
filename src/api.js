@@ -17,6 +17,21 @@ export async function createFirstUser(name, email, password) {
   return sendCredentials('/auth/setup', { name, email, password });
 }
 
+export const registerSpace = (name,email,password,spaceName) =>
+  sendCredentials('/auth/register',{name,email,password,spaceName});
+export const acceptInvite = (token,name,password) =>
+  sendCredentials('/auth/accept-invite',{token,name,password});
+
+export async function switchSpace(tenantId) {
+  const response=await authenticatedFetch('/auth/switch',{
+    method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({tenantId}),
+  });
+  const payload=await response.json();
+  if(!response.ok)throw new Error(payload.error||'Não foi possível trocar de espaço.');
+  window.sessionStorage.setItem(sessionKey,payload.token);
+  return payload.user;
+}
+
 async function sendCredentials(path, credentials) {
   const response = await publicApiFetch(path, {
     method: 'POST',

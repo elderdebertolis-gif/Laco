@@ -29,11 +29,11 @@ services:
       AUTH_SESSION_DAYS: "${AUTH_SESSION_DAYS:-7}"
       SUPABASE_URL: "${SUPABASE_URL:-}"
       SUPABASE_SECRET_KEY: "${SUPABASE_SECRET_KEY:-}"
-      CORS_ORIGINS: "${CORS_ORIGINS:-http://localhost:5173,http://127.0.0.1:5173}"
+      CORS_ORIGINS: "${CORS_ORIGINS:-http://localhost:${LACO_WEB_PORT:-5173},http://127.0.0.1:${LACO_WEB_PORT:-5173}}"
       STORAGE_DRIVER: "${STORAGE_DRIVER:-local}"
       SUPABASE_STORAGE_BUCKET: "${SUPABASE_STORAGE_BUCKET:-wedding-documents}"
     ports:
-      - "127.0.0.1:3001:3001"
+      - "127.0.0.1:${LACO_API_PORT:-3001}:3001"
     volumes:
       - documents_data:/data
     depends_on:
@@ -44,9 +44,10 @@ services:
     build: .
     restart: unless-stopped
     environment:
-      VITE_API_URL: http://localhost:3001
+      VITE_API_URL: http://localhost:${LACO_API_PORT:-3001}
+      LACO_DOCKER_POLLING: "true"
     ports:
-      - "127.0.0.1:5173:5173"
+      - "127.0.0.1:${LACO_WEB_PORT:-5173}:5173"
     volumes:
       - .:/app
       - /app/node_modules

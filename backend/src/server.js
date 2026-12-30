@@ -7,13 +7,16 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import { access, mkdir, readFile, unlink, writeFile } from 'node:fs/promises';
 import { constants as fsConstants } from 'node:fs';
 import path from 'node:path';
-import { CHECKLIST_VERSION, DEFAULT_WEDDING_TASKS, checklistDueDate } from './wedding-checklist.js';
+import { DEFAULT_WEDDING_TASKS, checklistDueDate } from './wedding-checklist.js';
 import { createUser, DUMMY_PASSWORD_HASH, hashPassword, hashSessionToken, normalizeEmail, validateAccount, verifyPassword } from './auth.js';
 import { can, DEFAULT_PROFILES } from './profiles.js';
 import { createAccessRouter } from './access-routes.js';
+import { createTenant, migrateTenancy, tenantPool, withTenant } from './tenancy.js';
+import { ensureChecklist } from './checklist-seed.js';
 
 const { Pool } = pg;
-const pool = new Pool({ connectionString: process.env.DATABASE_URL });
+const db = new Pool({ connectionString: process.env.DATABASE_URL });
+const pool = tenantPool(db);
 const app = express();
 const defaultAdminEmail = 'elder.debertolis@gmail.com';
 const defaultAdminName = 'Elder Debertolis';
@@ -52,11 +55,14 @@ async function requireAccess(req,res,next){
   if(!token)return res.status(401).json({error:'Entre para acessar este espaço.'});
   try{
     const tokenHash=hashSessionToken(token);
-    const {rows}=await pool.query(`SELECT u.id,u.email,u.display_name AS name,u.role,p.name AS "profileName",p.permissions,s.token_hash AS "tokenHash"
-      FROM app_sessions s JOIN app_users u ON u.id=s.user_id JOIN app_profiles p ON p.id=u.role
+    const {rows}=await db.query(`SELECT u.id,u.email,u.display_name AS name,m.role,p.name AS "profileName",p.permissions,s.token_hash AS "tokenHash",
+      s.tenant_id AS "tenantId",t.name AS "tenantName"
+      FROM app_sessions s JOIN app_users u ON u.id=s.user_id
+      JOIN tenant_members m ON m.user_id=u.id AND m.tenant_id=s.tenant_id AND m.active
+      JOIN tenant_profiles p ON p.id=m.role AND p.tenant_id=m.tenant_id JOIN tenants t ON t.id=m.tenant_id
       WHERE s.token_hash=$1 AND s.expires_at>now() AND u.is_active=true`,[tokenHash]);
     if(!rows.length)return res.status(401).json({error:'Sua sessão expirou. Entre novamente.'});
-    req.authUser={id:rows[0].id,email:rows[0].email,name:rows[0].name,role:rows[0].role,profileName:rows[0].profileName,permissions:rows[0].permissions};
+    req.authUser={id:rows[0].id,email:rows[0].email,name:rows[0].name,role:rows[0].role,profileName:rows[0].profileName,permissions:rows[0].permissions,tenantId:rows[0].tenantId,tenantName:rows[0].tenantName};
     req.authSessionHash=rows[0].tokenHash;
     const area={tasks:'tasks',guests:'guests',vendors:'finance',expenses:'finance',payments:'finance','payment-plans':'finance',tables:'tables',timeline:'timeline',decisions:'decisions',documents:'documents'}[req.path.split('/')[1]];
     if(area&&!can(req.authUser,`${area}.${req.method==='GET'?'read':'write'}`))return res.status(403).json({error:'Seu perfil não tem permissão para esta operação.'});
@@ -67,7 +73,7 @@ async function requireAccess(req,res,next){
         return res.status(403).json({error:'Seu perfil não pode alterar estas configurações.'});
     }
     if(/^\/tasks\/[^/]+\/provider\/?$/.test(req.path)&&!can(req.authUser,'finance.write'))return res.status(403).json({error:'Seu perfil não pode cadastrar fornecedores.'});
-    next();
+    withTenant(req.authUser.tenantId,()=>next());
   }catch{
     res.status(503).json({error:'Não foi possível validar sua sessão.'});
   }
@@ -77,14 +83,19 @@ function isLoopbackHost(hostname){
   return ['localhost','127.0.0.1','::1'].includes(String(hostname||'').replace(/^\[|\]$/g,'').toLowerCase());
 }
 
-async function createSession(user){
+async function createSession(user, requestedTenant){
+  const {rows:spaces}=await db.query(`SELECT t.id,t.name,m.role,p.name AS "profileName",p.permissions
+    FROM tenant_members m JOIN tenants t ON t.id=m.tenant_id
+    JOIN tenant_profiles p ON p.tenant_id=m.tenant_id AND p.id=m.role
+    WHERE m.user_id=$1 AND m.active ORDER BY m.created_at,t.id`,[user.id]);
+  const space=requestedTenant?spaces.find(s=>s.id===requestedTenant):spaces[0];
+  if(!space)throw Object.assign(new Error('Nenhum espaço ativo disponível.'),{status:403});
   const token=randomBytes(32).toString('base64url');
   const days=Math.min(30,Math.max(1,Number(process.env.AUTH_SESSION_DAYS)||7));
   const expiresAt=new Date(Date.now()+days*24*60*60*1000);
-  await pool.query('DELETE FROM app_sessions WHERE expires_at<=now()');
-  await pool.query('INSERT INTO app_sessions (token_hash,user_id,expires_at) VALUES ($1,$2,$3)',[hashSessionToken(token),user.id,expiresAt]);
-  const {rows:[profile]}=await pool.query('SELECT name,permissions FROM app_profiles WHERE id=$1',[user.role]);
-  return {token,expiresAt:expiresAt.toISOString(),user:{id:user.id,email:user.email,name:user.name,role:user.role,profileName:profile.name,permissions:profile.permissions}};
+  await db.query('DELETE FROM app_sessions WHERE expires_at<=now()');
+  await db.query('INSERT INTO app_sessions (token_hash,user_id,tenant_id,expires_at) VALUES ($1,$2,$3,$4)',[hashSessionToken(token),user.id,space.id,expiresAt]);
+  return {token,expiresAt:expiresAt.toISOString(),user:{id:user.id,email:user.email,name:user.name,role:space.role,profileName:space.profileName,permissions:space.permissions,tenantId:space.id,tenantName:space.name,spaces:spaces.map(({id,name})=>({id,name}))}};
 }
 
 function requireAdmin(req,res,next){
@@ -98,8 +109,9 @@ app.use('/api',(req,res,next)=>{
   const publicAuthStatus=req.method==='GET'&&req.path==='/auth/status';
   const publicLogin=req.method==='POST'&&req.path==='/auth/login';
   const publicAuthSetup=req.method==='POST'&&req.path==='/auth/setup';
+  const publicSignup=req.method==='POST'&&['/auth/register','/auth/accept-invite'].includes(req.path);
   const publicRsvp=/^\/rsvp\/[^/]+\/?$/.test(req.path)&&['GET','PATCH'].includes(req.method);
-  if(publicHealth||publicAuthStatus||publicLogin||publicAuthSetup||publicRsvp)return next();
+  if(publicHealth||publicAuthStatus||publicLogin||publicAuthSetup||publicSignup||publicRsvp)return next();
   apiLimiter(req,res,()=>requireAccess(req,res,next));
 });
 
@@ -188,6 +200,7 @@ CREATE TABLE IF NOT EXISTS app_sessions (
 `;
 
 async function initialize() {
+  const pool=db;
   if(!['local','supabase'].includes(storageDriver))throw new Error('STORAGE_DRIVER deve ser local ou supabase.');
   if(storageDriver==='supabase'&&(!storageClient||!storageBucket))throw new Error('Configure SUPABASE_URL, SUPABASE_SECRET_KEY e SUPABASE_STORAGE_BUCKET para usar o armazenamento privado.');
   if(process.env.NODE_ENV==='production'){
@@ -230,13 +243,14 @@ async function initialize() {
     await migration.query('COMMIT');
   }catch(error){await migration.query('ROLLBACK');throw error}finally{migration.release()}
   await pool.query('ALTER TABLE app_users ENABLE ROW LEVEL SECURITY; ALTER TABLE app_sessions ENABLE ROW LEVEL SECURITY');
+  let initialUser;
   const {rows:[userCount]}=await pool.query('SELECT count(*)::int AS count FROM app_users');
   if(userCount.count===0){
     const password=process.env.INITIAL_ADMIN_PASSWORD;
     const email=process.env.INITIAL_ADMIN_EMAIL||(password&&process.env.NODE_ENV!=='production'?defaultAdminEmail:'');
-    if(process.env.NODE_ENV==='production'&&(!email||!password))throw new Error('Produção exige INITIAL_ADMIN_EMAIL e INITIAL_ADMIN_PASSWORD na primeira inicialização da conta.');
+    if(password&&!email)throw new Error('Informe INITIAL_ADMIN_EMAIL ao configurar a conta inicial.');
     if(password){
-      await createUser(pool,email,password,{name:process.env.INITIAL_ADMIN_NAME||defaultAdminName,role:'admin'});
+      initialUser=await createUser(pool,email,password,{name:process.env.INITIAL_ADMIN_NAME||defaultAdminName,role:'admin'});
       console.log(`Conta inicial criada para ${normalizeEmail(email)}.`);
     }
   }
@@ -256,6 +270,7 @@ async function initialize() {
     ALTER TABLE tasks ADD COLUMN IF NOT EXISTS vendor_id bigint REFERENCES vendors(id) ON DELETE SET NULL;
     ALTER TABLE tasks ADD COLUMN IF NOT EXISTS assigned_to text NOT NULL DEFAULT '';
     ALTER TABLE tasks ADD COLUMN IF NOT EXISTS notes text NOT NULL DEFAULT '';
+    ALTER TABLE tasks ADD COLUMN IF NOT EXISTS action_key text;
     ALTER TABLE guests ADD COLUMN IF NOT EXISTS phone text NOT NULL DEFAULT '';
     ALTER TABLE guests ADD COLUMN IF NOT EXISTS accessibility text NOT NULL DEFAULT '';
     ALTER TABLE guests ADD COLUMN IF NOT EXISTS plus_one_name text NOT NULL DEFAULT '';
@@ -287,37 +302,24 @@ async function initialize() {
   const { rows: guestsWithoutRsvpToken } = await pool.query('SELECT id FROM guests WHERE rsvp_token IS NULL');
   for (const guest of guestsWithoutRsvpToken) await pool.query('UPDATE guests SET rsvp_token=$1 WHERE id=$2',[randomBytes(24).toString('hex'),guest.id]);
   await pool.query('ALTER TABLE guests ALTER COLUMN rsvp_token SET NOT NULL; CREATE UNIQUE INDEX IF NOT EXISTS guests_rsvp_token_idx ON guests(rsvp_token)');
-  const { rowCount } = await pool.query('SELECT 1 FROM settings WHERE id=1');
-  if (!rowCount) await pool.query('INSERT INTO settings (id) VALUES (1)');
-
-  const { rows: [settings] } = await pool.query('SELECT wedding_date::text,task_checklist_version FROM settings WHERE id=1');
-  if (settings.task_checklist_version < CHECKLIST_VERSION) {
-    const client = await pool.connect();
-    try {
+  await migrateTenancy(db);
+  if(initialUser&&!(await db.query('SELECT 1 FROM tenant_members WHERE user_id=$1',[initialUser.id])).rowCount){
+    const client=await db.connect();
+    try{
       await client.query('BEGIN');
-      const { rows: existingDefaults } = await client.query('SELECT id,title FROM tasks WHERE is_default=true');
-      const existingByTitle = new Map(existingDefaults.map(task => [task.title,task.id]));
-      for (const task of DEFAULT_WEDDING_TASKS) {
-        const values = [task.title,task.category,checklistDueDate(settings.wedding_date,task.phase),task.timelineGroup,task.essential,task.position,task.providerCategory];
-        const id = existingByTitle.get(task.title);
-        if (id) {
-          await client.query(`UPDATE tasks SET category=$2,due_date=$3,timeline_group=$4,is_essential=$5,position=$6,provider_category=$7 WHERE id=$1`, [id,...values.slice(1)]);
-        } else {
-          await client.query(`INSERT INTO tasks (title,category,due_date,done,timeline_group,is_essential,is_default,position,provider_category)
-            VALUES ($1,$2,$3,false,$4,$5,true,$6,$7)`, values);
-        }
-      }
-      await client.query('UPDATE settings SET task_checklist_initialized=true,task_checklist_version=$1 WHERE id=1',[CHECKLIST_VERSION]);
+      await createTenant(client,'Casamento atual',initialUser.id);
       await client.query('COMMIT');
-    } catch (error) {
-      await client.query('ROLLBACK');
-      throw error;
-    } finally { client.release(); }
+    }catch(error){await client.query('ROLLBACK');throw error}finally{client.release()}
   }
+  const {rows:tenants}=await db.query('SELECT id FROM tenants');
+  const scopedPool=tenantPool(db);
+  for(const tenant of tenants)await withTenant(tenant.id,()=>ensureChecklist(scopedPool));
 }
 
+
+
 const resources = {
-  tasks: { table: 'tasks', fields: { title: 'title', category: 'category', date: 'due_date', done: 'done', phase: 'timeline_group', essential: 'is_essential', providerCategory: 'provider_category', vendorId: 'vendor_id', assignedTo: 'assigned_to', notes: 'notes' }, columns: 'id,title,category,due_date AS date,done,timeline_group AS phase,is_essential AS essential,provider_category AS "providerCategory",vendor_id AS "vendorId",assigned_to AS "assignedTo",notes' },
+  tasks: { table: 'tasks', fields: { title: 'title', category: 'category', date: 'due_date', done: 'done', phase: 'timeline_group', essential: 'is_essential', providerCategory: 'provider_category', vendorId: 'vendor_id', assignedTo: 'assigned_to', notes: 'notes' }, columns: 'id,title,category,due_date AS date,done,timeline_group AS phase,is_essential AS essential,provider_category AS "providerCategory",vendor_id AS "vendorId",assigned_to AS "assignedTo",notes,action_key AS "actionKey"' },
   guests: { table: 'guests', fields: { name: 'name', group: 'group_name', status: 'status', diet: 'diet', tableId: 'table_id', phone: 'phone', accessibility: 'accessibility', plusOneName: 'plus_one_name', rsvpDeadline: 'rsvp_deadline', rsvpToken: 'rsvp_token' }, columns: 'id,name,group_name AS "group",status,diet,table_id AS "tableId",phone,accessibility,plus_one_name AS "plusOneName",rsvp_deadline::text AS "rsvpDeadline",rsvp_token AS "rsvpToken"' },
   expenses: { table: 'expenses', fields: { name: 'name', category: 'category', amount: 'amount', paid: 'paid' }, columns: 'id,name,category,amount,paid' },
   vendors: { table: 'vendors', fields: { name: 'name', category: 'category', contact: 'contact', status: 'status', contractAmount: 'contract_amount', paidAmount: 'paid_amount', paymentMethod: 'payment_method', paymentNotes: 'payment_notes', installmentCount: 'installment_count', firstPaymentDate: 'first_payment_date' }, columns: 'id,name,category,contact,status,contract_amount AS "contractAmount",paid_amount AS "paidAmount",payment_method AS "paymentMethod",payment_notes AS "paymentNotes",installment_count AS "installmentCount",first_payment_date::text AS "firstPaymentDate"' },
@@ -326,13 +328,13 @@ const resources = {
 };
 
 app.get('/api/health', async (_req,res) => {
-  try { await pool.query('SELECT 1'); res.json({ status: 'ok' }); }
+  try { await db.query('SELECT 1'); res.json({ status: 'ok' }); }
   catch { res.status(503).json({ error: 'Banco de dados indisponível' }); }
 });
 
 app.get('/api/auth/status',async(_req,res,next)=>{
   try{
-    const {rows:[row]}=await pool.query('SELECT EXISTS(SELECT 1 FROM app_users) AS configured');
+    const {rows:[row]}=await db.query('SELECT EXISTS(SELECT 1 FROM app_users) AS configured');
     res.json({configured:row.configured,canSetup:localFirstUserSetup&&isLoopbackHost(_req.hostname)&&!row.configured});
   }catch(error){next(error)}
 });
@@ -344,15 +346,16 @@ app.post('/api/auth/setup',loginLimiter,async(req,res,next)=>{
   const name=String(req.body?.name||'').trim();
   try{validateAccount(email,password)}catch(error){return res.status(400).json({error:error.message})}
   if(name.length>100)return res.status(400).json({error:'O nome deve ter até 100 caracteres.'});
-  const client=await pool.connect();
+  const client=await db.connect();
   try{
     await client.query('BEGIN');
     await client.query("SELECT pg_advisory_xact_lock(hashtext('laco-initial-user'))");
     const {rows:[row]}=await client.query('SELECT EXISTS(SELECT 1 FROM app_users) AS configured');
     if(row.configured){await client.query('ROLLBACK');return res.status(409).json({error:'A conta inicial já foi criada.'})}
     const user=await createUser(client,email,password,{name,role:'admin'});
+    const tenantId=await createTenant(client,'Casamento atual',user.id);
     await client.query('COMMIT');
-    res.status(201).json(await createSession(user));
+    res.status(201).json(await createSession(user,tenantId));
   }catch(error){
     await client.query('ROLLBACK').catch(()=>{});
     next(error);
@@ -363,16 +366,84 @@ app.post('/api/auth/login',loginLimiter,async(req,res,next)=>{
   const email=normalizeEmail(req.body?.email);
   const password=typeof req.body?.password==='string'?req.body.password:'';
   try{
-    const {rows:[user]}=await pool.query('SELECT id,email,password_hash,display_name AS name,role,is_active FROM app_users WHERE email=$1',[email]);
+    const {rows:[user]}=await db.query('SELECT id,email,password_hash,display_name AS name,role,is_active FROM app_users WHERE email=$1',[email]);
     const valid=await verifyPassword(password.slice(0,128),user?.password_hash||DUMMY_PASSWORD_HASH);
     if(!user||!user.is_active||password.length<12||password.length>128||!valid)return res.status(401).json({error:'E-mail ou senha incorretos.'});
-    res.json(await createSession(user));
+    res.json(await createSession(user,req.body?.tenantId));
   }catch(error){next(error)}
 });
 
-app.get('/api/auth/session',(req,res)=>res.json(req.authUser));
+app.post('/api/auth/register',loginLimiter,async(req,res,next)=>{
+  const email=normalizeEmail(req.body?.email),password=req.body?.password;
+  const name=String(req.body?.name||'').trim(),spaceName=String(req.body?.spaceName||'').trim();
+  try{validateAccount(email,password)}catch(error){return res.status(400).json({error:error.message})}
+  if(!name||name.length>100||!spaceName||spaceName.length>120)return res.status(400).json({error:'Informe seu nome e o nome do casamento.'});
+  const client=await db.connect();
+  let user,tenantId;
+  try{
+    await client.query('BEGIN');
+    user=await createUser(client,email,password,{name,role:'admin'});
+    tenantId=await createTenant(client,spaceName,user.id);
+    await client.query('COMMIT');
+  }catch(error){
+    await client.query('ROLLBACK').catch(()=>{});
+    if(error.message.includes('Já existe'))return res.status(409).json({error:'Já existe uma conta com esse e-mail.'});
+    return next(error);
+  }finally{client.release()}
+  try{
+    res.status(201).json(await createSession(user,tenantId));
+  }catch(error){next(error)}
+});
+
+app.post('/api/auth/accept-invite',loginLimiter,async(req,res,next)=>{
+  const token=String(req.body?.token||''),password=req.body?.password;
+  const name=String(req.body?.name||'').trim();
+  if(!/^[A-Za-z0-9_-]{43}$/.test(token)||typeof password!=='string'||password.length<12||password.length>128||name.length>100)
+    return res.status(400).json({error:'Convite ou senha inválidos.'});
+  const client=await db.connect();
+  let user,tenantId;
+  try{
+    await client.query('BEGIN');
+    const {rows:[invite]}=await client.query('SELECT * FROM tenant_invites WHERE token_hash=$1 AND expires_at>now() FOR UPDATE',[hashSessionToken(token)]);
+    if(!invite){await client.query('ROLLBACK');return res.status(404).json({error:'Convite expirado ou inválido.'})}
+    const {rows:[existing]}=await client.query('SELECT id,email,display_name AS name,password_hash,is_active FROM app_users WHERE email=$1',[invite.email]);
+    if(existing){
+      if(!existing.is_active||!await verifyPassword(password,existing.password_hash)){await client.query('ROLLBACK');return res.status(401).json({error:'Use a senha da conta existente para aceitar o convite.'})}
+      user=existing;
+    }else{
+      if(!name){await client.query('ROLLBACK');return res.status(400).json({error:'Informe seu nome para criar a conta.'})}
+      user=await createUser(client,invite.email,password,{name,role:'organizer'});
+    }
+    tenantId=invite.tenant_id;
+    const added=await client.query(`INSERT INTO tenant_members (tenant_id,user_id,role) VALUES ($1,$2,$3)
+      ON CONFLICT (tenant_id,user_id) DO NOTHING RETURNING user_id`,[tenantId,user.id,invite.role]);
+    if(!added.rowCount){await client.query('ROLLBACK');return res.status(409).json({error:'Esta conta já pertence ao espaço.'})}
+    await client.query('DELETE FROM tenant_invites WHERE id=$1',[invite.id]);
+    await client.query('COMMIT');
+  }catch(error){await client.query('ROLLBACK').catch(()=>{});return next(error)}
+  finally{client.release()}
+  try{res.status(201).json(await createSession(user,tenantId))}catch(error){next(error)}
+});
+
+app.get('/api/auth/session',async(req,res,next)=>{
+  try{
+    const {rows:spaces}=await db.query(`SELECT t.id,t.name FROM tenant_members m JOIN tenants t ON t.id=m.tenant_id
+      WHERE m.user_id=$1 AND m.active ORDER BY m.created_at,t.id`,[req.authUser.id]);
+    res.json({...req.authUser,spaces});
+  }catch(error){next(error)}
+});
+app.post('/api/auth/switch',async(req,res,next)=>{
+  try{
+    const target=String(req.body?.tenantId||'');
+    const {rows:[member]}=await db.query('SELECT 1 FROM tenant_members WHERE user_id=$1 AND tenant_id::text=$2 AND active',[req.authUser.id,target]);
+    if(!member)return res.status(403).json({error:'Você não tem acesso a este espaço.'});
+    const session=await createSession(req.authUser,target);
+    await db.query('DELETE FROM app_sessions WHERE token_hash=$1',[req.authSessionHash]);
+    res.json(session);
+  }catch(error){next(error)}
+});
 app.post('/api/auth/logout',async(req,res,next)=>{
-  try{await pool.query('DELETE FROM app_sessions WHERE token_hash=$1',[req.authSessionHash]);res.status(204).end()}
+  try{await db.query('DELETE FROM app_sessions WHERE token_hash=$1',[req.authSessionHash]);res.status(204).end()}
   catch(error){next(error)}
 });
 
@@ -381,9 +452,9 @@ app.post('/api/auth/password',loginLimiter,async(req,res,next)=>{
   if(typeof currentPassword!=='string'||currentPassword.length>128||typeof password!=='string'||password.length<12||password.length>128)
     return res.status(400).json({error:'Informe a senha atual e uma nova senha de 12 a 128 caracteres.'});
   try{
-    const {rows:[user]}=await pool.query('SELECT password_hash FROM app_users WHERE id=$1',[req.authUser.id]);
+    const {rows:[user]}=await db.query('SELECT password_hash FROM app_users WHERE id=$1',[req.authUser.id]);
     if(!user||!await verifyPassword(currentPassword,user.password_hash))return res.status(400).json({error:'Senha atual incorreta.'});
-    const hash=await hashPassword(password),client=await pool.connect();
+    const hash=await hashPassword(password),client=await db.connect();
     try{
       await client.query('BEGIN');
       await client.query('UPDATE app_users SET password_hash=$1 WHERE id=$2',[hash,req.authUser.id]);
@@ -400,7 +471,7 @@ app.get('/api/bootstrap', async (_req,res,next) => {
   try {
     const [settings,tasks,guests,expenses,vendors,tables,timeline,payments,documents,decisions] = await Promise.all([
       pool.query(`SELECT wedding_date::text AS "weddingDate",budget,couple_name AS "coupleName" FROM settings WHERE id=1`),
-      pool.query(`SELECT ${resources.tasks.columns} FROM tasks ORDER BY due_date,id`),
+      pool.query(`SELECT ${resources.tasks.columns} FROM tasks ORDER BY position NULLS LAST,due_date,id`),
       pool.query(`SELECT ${resources.guests.columns} FROM guests ORDER BY name`),
       pool.query(`SELECT ${resources.expenses.columns} FROM expenses ORDER BY id DESC`),
       pool.query(`SELECT ${resources.vendors.columns},(SELECT count(*)::int FROM tasks t WHERE t.vendor_id=vendors.id) AS "linkedTasks" FROM vendors ORDER BY id DESC`),
@@ -546,14 +617,21 @@ app.post('/api/tasks/:id/provider', async (req,res,next) => {
   } finally { client.release(); }
 });
 
-app.get('/api/rsvp/:token',rsvpLimiter,async(req,res,next)=>{
+async function withRsvpTenant(req,res,next){
+  try{
+    const {rows:[guest]}=await db.query('SELECT tenant_id FROM guests WHERE rsvp_token=$1',[req.params.token]);
+    if(!guest)return res.status(404).json({error:'Este convite não foi encontrado.'});
+    withTenant(guest.tenant_id,()=>next());
+  }catch(error){next(error)}
+}
+app.get('/api/rsvp/:token',rsvpLimiter,withRsvpTenant,async(req,res,next)=>{
   try{
     const {rows}=await pool.query(`SELECT g.name,g.status,g.diet,g.accessibility,g.plus_one_name AS "plusOneName",g.rsvp_deadline::text AS "rsvpDeadline",s.couple_name AS "coupleName",s.wedding_date::text AS "weddingDate" FROM guests g CROSS JOIN settings s WHERE g.rsvp_token=$1 AND s.id=1`,[req.params.token]);
     if(!rows.length)return res.status(404).json({error:'Este convite não foi encontrado.'});
     res.json(rows[0]);
   }catch(error){next(error)}
 });
-app.patch('/api/rsvp/:token',rsvpLimiter,async(req,res,next)=>{
+app.patch('/api/rsvp/:token',rsvpLimiter,withRsvpTenant,async(req,res,next)=>{
   const {status,diet='',accessibility='',plusOneName=''}=req.body;
   if(!['confirmed','declined'].includes(status))return res.status(400).json({error:'Escolha se poderá comparecer.'});
   try{
@@ -672,26 +750,66 @@ app.delete('/api/payments/:id',async(req,res,next)=>{
   }catch(error){await client.query('ROLLBACK');next(error)}finally{client.release()}
 });
 
+const decisionColumns='id,title,category,notes,due_date::text AS "dueDate",options,chosen_option AS "chosenOption"';
+const decisionError=message=>Object.assign(new Error(message),{decisionValidation:true});
+async function validateDecisionOptions(options){
+  if(!Array.isArray(options)||options.length<2||options.length>8)throw decisionError('Informe de duas a oito alternativas.');
+  const clean=options.map(option=>{
+    const name=String(option?.name||'').trim(),note=String(option?.note||'').trim();
+    const amount=option?.amount==null||option.amount===''?null:Number(option.amount);
+    const vendorId=option?.vendorId==null||option.vendorId===''?null:Number(option.vendorId);
+    if(!name||name.length>200||note.length>1000||amount!==null&&(!Number.isFinite(amount)||amount<0)||
+      vendorId!==null&&(!Number.isSafeInteger(vendorId)||vendorId<1))throw decisionError('Revise os dados das alternativas.');
+    return {name,note,amount,vendorId};
+  });
+  const ids=[...new Set(clean.map(o=>o.vendorId).filter(Boolean))];
+  if(ids.length){
+    const result=await pool.query('SELECT id FROM vendors WHERE id=ANY($1::bigint[])',[ids]);
+    if(result.rowCount!==ids.length)throw decisionError('Fornecedor não encontrado neste espaço.');
+  }
+  return clean;
+}
 app.post('/api/decisions',async(req,res,next)=>{
-  const {title,category='Geral',notes='',dueDate=null,options=[]}=req.body;
-  if(!String(title||'').trim()||!Array.isArray(options)||options.length<2||options.length>8)return res.status(400).json({error:'Informe uma decisão e pelo menos duas opções (máximo oito).'});
   try{
-    const result=await pool.query(`INSERT INTO decisions (title,category,notes,due_date,options) VALUES ($1,$2,$3,$4,$5::jsonb) RETURNING id,title,category,notes,due_date::text AS "dueDate",options,chosen_option AS "chosenOption"`,[String(title).trim(),category,notes,dueDate||null,JSON.stringify(options)]);
+    const {title,category='Geral',notes='',dueDate=null,options}=req.body||{};
+    if(!String(title||'').trim())throw decisionError('Informe o nome da decisão.');
+    const clean=await validateDecisionOptions(options);
+    const result=await pool.query(`INSERT INTO decisions (title,category,notes,due_date,options,chosen_option)
+      VALUES ($1,$2,$3,$4,$5::jsonb,NULL) RETURNING ${decisionColumns}`,
+      [String(title).trim(),category||'Geral',notes||'',dueDate||null,JSON.stringify(clean)]);
     res.status(201).json(result.rows[0]);
-  }catch(error){next(error)}
+  }catch(error){if(error.decisionValidation)return res.status(400).json({error:error.message});next(error)}
 });
 app.patch('/api/decisions/:id',async(req,res,next)=>{
   try{
-    const {chosenOption,notes,dueDate}=req.body;
-    if(chosenOption!==undefined){
-      const row=await pool.query('SELECT options FROM decisions WHERE id=$1',[req.params.id]);
-      if(!row.rowCount)return res.status(404).json({error:'Decisão não encontrada.'});
-      if(chosenOption!==null&&(!Number.isInteger(Number(chosenOption))||Number(chosenOption)<0||Number(chosenOption)>=row.rows[0].options.length))return res.status(400).json({error:'Opção inválida para esta decisão.'});
-      const result=await pool.query('UPDATE decisions SET chosen_option=$1 WHERE id=$2 RETURNING id,title,category,notes,due_date::text AS "dueDate",options,chosen_option AS "chosenOption"',[chosenOption===null?null:Number(chosenOption),req.params.id]);return res.json(result.rows[0]);
+    const body=req.body||{};
+    const current=await pool.query('SELECT options,chosen_option FROM decisions WHERE id=$1',[req.params.id]);
+    if(!current.rowCount)return res.status(404).json({error:'Decisão não encontrada.'});
+    const fields=[],values=[];
+    const add=(column,value,cast='')=>{values.push(value);fields.push(column+'=$'+values.length+cast)};
+    if(body.title!==undefined){
+      if(!String(body.title||'').trim())throw decisionError('Informe o nome da decisão.');
+      add('title',String(body.title).trim());
     }
-    const result=await pool.query('UPDATE decisions SET notes=COALESCE($1,notes),due_date=COALESCE($2,due_date) WHERE id=$3 RETURNING id,title,category,notes,due_date::text AS "dueDate",options,chosen_option AS "chosenOption"',[notes??null,dueDate??null,req.params.id]);
-    if(!result.rowCount)return res.status(404).json({error:'Decisão não encontrada.'});res.json(result.rows[0]);
-  }catch(error){next(error)}
+    if(body.category!==undefined)add('category',String(body.category||'Geral').trim()||'Geral');
+    if(body.notes!==undefined)add('notes',String(body.notes||''));
+    if(body.dueDate!==undefined)add('due_date',body.dueDate||null);
+    let options=current.rows[0].options;
+    if(body.options!==undefined){
+      options=await validateDecisionOptions(body.options);
+      add('options',JSON.stringify(options),'::jsonb');
+    }
+    if(body.chosenOption!==undefined||body.options!==undefined){
+      const choice=body.chosenOption??null;
+      if(choice!==null&&(!Number.isInteger(choice)||choice<0||choice>=options.length))throw decisionError('Opção inválida para esta decisão.');
+      add('chosen_option',choice);
+    }
+    if(!fields.length)return res.status(400).json({error:'Nenhuma alteração enviada.'});
+    values.push(req.params.id);
+    const result=await pool.query(`UPDATE decisions SET ${fields.join(',')} WHERE id=$${values.length} RETURNING ${decisionColumns}`,values);
+    if(!result.rowCount)return res.status(404).json({error:'Decisão não encontrada.'});
+    res.json(result.rows[0]);
+  }catch(error){if(error.decisionValidation)return res.status(400).json({error:error.message});next(error)}
 });
 app.delete('/api/decisions/:id',async(req,res,next)=>{try{const result=await pool.query('DELETE FROM decisions WHERE id=$1',[req.params.id]);if(!result.rowCount)return res.status(404).json({error:'Decisão não encontrada.'});res.status(204).end()}catch(error){next(error)}});
 
@@ -783,7 +901,7 @@ app.delete('/api/documents/:id',async(req,res,next)=>{
 for (const [name, config] of Object.entries(resources)) {
   app.post(`/api/${name}`, async (req,res,next) => {
     try {
-      const entries=Object.entries(config.fields).filter(([key])=>req.body[key]!==undefined);
+      const entries=Object.entries(config.fields).filter(([key])=>key!=='rsvpToken'&&req.body[key]!==undefined);
       if(name==='guests'&&!entries.some(([key])=>key==='rsvpToken')){entries.push(['rsvpToken','rsvp_token']);req.body.rsvpToken=randomBytes(24).toString('hex')}
       if (!entries.length) return res.status(400).json({error:'Dados obrigatórios ausentes'});
       const cols=entries.map(([,column])=>column), values=entries.map(([key])=>req.body[key]);
@@ -794,7 +912,7 @@ for (const [name, config] of Object.entries(resources)) {
   });
   app.patch(`/api/${name}/:id`, async(req,res,next)=>{
     try{
-      const entries=Object.entries(config.fields).filter(([key])=>req.body[key]!==undefined);
+      const entries=Object.entries(config.fields).filter(([key])=>key!=='rsvpToken'&&req.body[key]!==undefined);
       if(!entries.length)return res.status(400).json({error:'Nenhuma alteração enviada'});
       const values=entries.map(([key])=>req.body[key]);
       const sets=entries.map(([,column],i)=>`${column}=$${i+1}`);
@@ -817,6 +935,9 @@ if(frontendDir){
 }
 
 app.use((error,_req,res,_next)=>{
+  if(error.code==='23503')return res.status(400).json({error:'O registro vinculado não existe neste espaço.'});
+  if(error.code==='23505')return res.status(409).json({error:'Já existe um registro com esses dados.'});
+  if(error.status===403)return res.status(403).json({error:error.message});
   console.error(error);
   const status=error.status===413?413:500;
   res.status(status).json({ error: status===413?'O arquivo ultrapassa o limite de 8 MB.':'Não foi possível concluir a operação.' });

@@ -32,10 +32,8 @@ function Editor({kind,record,profiles,catalog,currentUser,onClose,onSave}){
       <form onSubmit={submit}>
         {isPassword?<>{own&&<label className="field"><span>Senha atual</span><input type="password" autoComplete="current-password" value={draft.currentPassword} onChange={e=>change('currentPassword',e.target.value)} required/></label>}
           <label className="field"><span>Nova senha</span><input type="password" autoComplete="new-password" minLength={12} maxLength={128} value={draft.password} onChange={e=>change('password',e.target.value)} required/><small>Mínimo de 12 caracteres.</small></label></>:
-        isUser?<><label className="field"><span>Nome</span><input value={draft.name} maxLength={100} onChange={e=>change('name',e.target.value)} required/></label>
-          <label className="field"><span>E-mail</span><input type="email" value={draft.email} onChange={e=>change('email',e.target.value)} required/></label>
+        isUser?<><p>{draft.name} · {draft.email}</p>
           <label className="field"><span>Perfil</span><select value={draft.role} onChange={e=>change('role',e.target.value)} required>{profiles.map(p=><option key={p.id} value={p.id}>{p.name}</option>)}</select></label>
-          {!record&&<label className="field"><span>Senha inicial</span><input type="password" autoComplete="new-password" minLength={12} maxLength={128} value={draft.password} onChange={e=>change('password',e.target.value)} required/><small>Mínimo de 12 caracteres.</small></label>}
           {record&&<label className="access-check"><input type="checkbox" checked={draft.active} disabled={own} onChange={e=>change('active',e.target.checked)}/>Acesso ativo</label>}</>:
         <><label className="field"><span>Nome do perfil</span><input value={draft.name} maxLength={100} onChange={e=>change('name',e.target.value)} required/></label>
           <label className="field"><span>Descrição</span><textarea value={draft.description} maxLength={300} onChange={e=>change('description',e.target.value)} rows={2}/></label>
@@ -52,11 +50,36 @@ function Editor({kind,record,profiles,catalog,currentUser,onClose,onSave}){
   </div>;
 }
 
-export function UsersPage({currentUser,notify}){
+function InviteEditor({profiles,onClose,onCreated}){
+  const [email,setEmail]=useState(''),[role,setRole]=useState(profiles.find(p=>p.id==='organizer')?.id||profiles[0]?.id||'');
+  const [link,setLink]=useState(''),[error,setError]=useState(''),[busy,setBusy]=useState(false);
+  const submit=async event=>{
+    event.preventDefault();setBusy(true);setError('');
+    try{
+      const {token}=await api('/invites',{method:'POST',body:JSON.stringify({email,role})});
+      const url=new URL(window.location.origin+window.location.pathname);url.searchParams.set('convite',token);
+      setLink(url.toString());onCreated();
+    }catch(reason){setError(reason.message)}finally{setBusy(false)}
+  };
+  return <div className="modal-backdrop"><section className="modal access-modal" role="dialog" aria-modal="true" aria-label="Convidar organizador">
+    <button className="modal-close" onClick={onClose} aria-label="Fechar"><X size={20}/></button>
+    <p className="eyebrow">ACESSO DO ESPAÇO</p><h2>Convidar pessoa</h2>
+    {link?<><p>Compartilhe este link privado com a pessoa convidada. Ele expira em 7 dias.</p>
+      <label className="field"><span>Link do convite</span><input value={link} readOnly onFocus={e=>e.target.select()}/></label>
+      <button className="primary" onClick={async()=>{try{await navigator.clipboard.writeText(link)}catch{setError('Selecione e copie o link acima.')}}}>Copiar link</button>
+      <button className="access-secondary" onClick={onClose}>Concluir</button></>:
+      <form onSubmit={submit}><label className="field"><span>E-mail da pessoa</span><input type="email" value={email} onChange={e=>setEmail(e.target.value)} required/></label>
+      <label className="field"><span>Perfil</span><select value={role} onChange={e=>setRole(e.target.value)}>{profiles.map(p=><option key={p.id} value={p.id}>{p.name}</option>)}</select></label>
+      <button className="primary" disabled={busy}>Gerar convite</button></form>}
+    {error&&<p className="auth-message" role="alert">{error}</p>}
+  </section></div>;
+}
+
+export function UsersPage({currentUser,notify,initialInvite=false}){
   const [tab,setTab]=useState('users'),[users,setUsers]=useState([]),[profiles,setProfiles]=useState([]),[catalog,setCatalog]=useState([]);
-  const [loading,setLoading]=useState(true),[error,setError]=useState(''),[editor,setEditor]=useState(null);
+  const [loading,setLoading]=useState(true),[error,setError]=useState(''),[editor,setEditor]=useState(()=>initialInvite?{kind:'invite'}:null),[invites,setInvites]=useState([]);
   const load=async()=>{
-    try{const [accounts,result]=await Promise.all([api('/users'),api('/profiles')]);setUsers(accounts);setProfiles(result.profiles);setCatalog(result.catalog);setError('')}
+    try{const [accounts,result,pending]=await Promise.all([api('/users'),api('/profiles'),api('/invites')]);setUsers(accounts);setProfiles(result.profiles);setCatalog(result.catalog);setInvites(pending);setError('')}
     catch(reason){setError(reason.message)}
     finally{setLoading(false)}
   };
@@ -69,7 +92,7 @@ export function UsersPage({currentUser,notify}){
       await api(own?'/auth/password':'/users/'+record.id+'/password',{method:'POST',body:JSON.stringify(own?{currentPassword:draft.currentPassword,password:draft.password}:{password:draft.password})});
     }else{
       const path=kind==='user'?'/users':'/profiles';
-      const body=kind==='user'?(record?{name:draft.name,email:draft.email,role:draft.role,active:draft.active}:{name:draft.name,email:draft.email,role:draft.role,password:draft.password}):
+      const body=kind==='user'?{role:draft.role,active:draft.active}:
         {name:draft.name,description:draft.description,permissions:draft.permissions};
       await api(record?path+'/'+record.id:path,{method:record?'PATCH':'POST',body:JSON.stringify(body)});
     }
@@ -83,7 +106,7 @@ export function UsersPage({currentUser,notify}){
   const profileName=id=>profiles.find(p=>p.id===id)?.name||id;
   return <section className="users-page">
     <header className="users-heading"><div><p className="eyebrow">ACESSO DO ESPAÇO</p><h1>Usuários e <em>perfis</em></h1><p>Gerencie contas e defina as permissões de cada perfil.</p></div>
-      <button className="primary" onClick={()=>setEditor({kind:tab==='users'?'user':'profile'})} disabled={loading}><Plus size={16}/>{tab==='users'?'Criar usuário':'Criar perfil'}</button></header>
+      <button className="primary" onClick={()=>setEditor({kind:tab==='users'?'invite':'profile'})} disabled={loading}><Plus size={16}/>{tab==='users'?'Convidar pessoa':'Criar perfil'}</button></header>
     <div className="access-tabs"><button className={tab==='users'?'selected':''} onClick={()=>setTab('users')}><Users size={16}/>Usuários <b>{users.length}</b></button>
       <button className={tab==='profiles'?'selected':''} onClick={()=>setTab('profiles')}><ShieldCheck size={16}/>Perfis e permissões <b>{profiles.length}</b></button></div>
     {error&&<p className="auth-message user-error" role="alert">{error}</p>}
@@ -91,7 +114,7 @@ export function UsersPage({currentUser,notify}){
       {loading?<div className="users-empty">Carregando…</div>:tab==='users'?users.map(user=><article className="access-row" key={user.id}>
         <div className="user-avatar"><UserRound size={18}/></div><div className="access-identity"><strong>{user.name} {Number(user.id)===Number(currentUser.id)&&<small>Você</small>}</strong><span>{user.email}</span><span>{profileName(user.role)} · {user.active?'Ativo':'Desativado'}</span></div>
         <div className="access-actions"><button onClick={()=>setEditor({kind:'user',record:user})}><Pencil size={14}/>Editar</button>
-          <button onClick={()=>setEditor({kind:'password',record:user})}><KeyRound size={14}/>Senha</button>
+          {Number(user.id)===Number(currentUser.id)&&<button onClick={()=>setEditor({kind:'password',record:user})}><KeyRound size={14}/>Minha senha</button>}
           <button className="danger-action" disabled={Number(user.id)===Number(currentUser.id)} onClick={()=>remove('user',user)}><Trash2 size={14}/>Excluir</button></div>
       </article>):profiles.map(profile=><article className="access-row" key={profile.id}>
         <div className="user-avatar"><ShieldCheck size={18}/></div><div className="access-identity"><strong>{profile.name}</strong><span>{profile.description||'Sem descrição'}</span><span>{profile.userCount} usuário(s) · {profile.permissions.length} permissões</span></div>
@@ -99,6 +122,10 @@ export function UsersPage({currentUser,notify}){
           <button className="danger-action" disabled={profile.userCount>0} title={profile.userCount?'Reatribua os usuários antes de excluir':undefined} onClick={()=>remove('profile',profile)}><Trash2 size={14}/>Excluir</button></div>
       </article>)}
     </section>
-    {editor&&<Editor key={editor.kind+':'+(editor.record?.id||'new')} {...editor} profiles={profiles} catalog={catalog} currentUser={currentUser} onClose={()=>setEditor(null)} onSave={save}/>}
+    {tab==='users'&&invites.length>0&&<section className="user-list-card"><header><h2>Convites pendentes</h2></header>{invites.map(invite=><article className="access-row" key={invite.id}>
+      <div className="access-identity"><strong>{invite.email}</strong><span>{profileName(invite.role)} · Expira em {new Date(invite.expiresAt).toLocaleDateString('pt-BR')}</span></div>
+      <button className="danger-action" onClick={async()=>{try{await api('/invites/'+invite.id,{method:'DELETE'});await changed('Convite revogado')}catch(reason){setError(reason.message)}}}>Revogar</button>
+    </article>)}</section>}
+    {editor?.kind==='invite'?(!loading&&<InviteEditor profiles={profiles} onClose={()=>setEditor(null)} onCreated={load}/>):editor&&<Editor key={editor.kind+':'+(editor.record?.id||'new')} {...editor} profiles={profiles} catalog={catalog} currentUser={currentUser} onClose={()=>setEditor(null)} onSave={save}/>}
   </section>;
 }

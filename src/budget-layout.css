@@ -1,0 +1,49 @@
+.budget-category-card .budget-line.budget-entry {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 10px 12px;
+  align-items: start;
+  padding: 14px 0;
+}
+
+.budget-entry .budget-line-name {
+  grid-column: 1;
+  grid-row: 1;
+  min-width: 0;
+}
+
+.budget-entry-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  grid-column: 2;
+  grid-row: 1;
+}
+
+.budget-entry-values {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 8px 16px;
+  grid-column: 1 / -1;
+  grid-row: 2;
+  min-width: 0;
+}
+
+.budget-entry-values > div {
+  flex: 1 0 auto;
+  min-width: max-content;
+  text-align: left;
+}
+
+.content .budget-entry-values strong,
+.content .proposal-value strong,
+.content .budget-category-total strong {
+  display: block;
+  width: max-content;
+  max-width: none;
+  white-space: nowrap;
+  overflow-wrap: normal;
+  word-break: normal;
+  font-variant-numeric: tabular-nums;
+}

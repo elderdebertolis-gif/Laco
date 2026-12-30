@@ -1,5 +1,6 @@
 import pg from 'pg';
 import { createUser } from './auth.js';
+import { createTenant } from './tenancy.js';
 
 const { Pool } = pg;
 const pool = new Pool({ connectionString: process.env.DATABASE_URL });
@@ -33,13 +34,18 @@ function prompt(label, hidden = false) {
 try {
   const name = await prompt('Nome da pessoa: ');
   const email = await prompt('E-mail da conta: ');
+  const spaceName = (await prompt('Nome do casamento: ')).trim();
+  if(!spaceName||spaceName.length>120)throw new Error('Informe um nome de casamento de até 120 caracteres.');
   const password = await prompt('Senha (12 a 128 caracteres, não será exibida): ', true);
-  const {rows:profiles}=await pool.query('SELECT id,name FROM app_profiles ORDER BY name');
-  for(const profile of profiles)process.stdout.write(profile.name+' · '+profile.id+'\n');
-  const defaultProfile=profiles.find(profile=>profile.id==='organizer')||profiles[0];
-  const role = (await prompt('ID do perfil (Enter para '+defaultProfile.name+'): ')) || defaultProfile.id;
-  const user = await createUser(pool, email, password, { name, role });
-  process.stdout.write(`Conta criada: ${user.email}\n`);
+  const client=await pool.connect();
+  try{
+    await client.query('BEGIN');
+    const user=await createUser(client,email,password,{name,role:'admin'});
+    await createTenant(client,spaceName,user.id);
+    await client.query('COMMIT');
+    process.stdout.write('Conta e espaço criados: '+user.email+'\n');
+  }catch(error){await client.query('ROLLBACK').catch(()=>{});throw error}
+  finally{client.release()}
 } catch (error) {
   process.stderr.write(`${error.message}\n`);
   process.exitCode = 1;

@@ -9,9 +9,11 @@ export const CHECKLIST_PERIODS = [
   { key: 'last-day', label: 'Último dia', daysBefore: 1 },
   { key: 'after', label: 'Depois do casamento', daysAfter: 1 },
 ];
-export const CHECKLIST_VERSION = 3;
+export const CHECKLIST_VERSION = 4;
+export const INVITE_PARTNER_TASK_TITLE = 'Convidar seu amor para o site';
 
 const taskRows = `
+10-12|Planejamento|1|Convidar seu amor para o site
 10-12|Planejamento|0|Vamos começar a organizar o casamento?
 10-12|Planejamento|0|Criar um espaço compartilhado para contratos, contatos e decisões
 10-12|Planejamento|1|Escolher a data e o formato do casamento 🗓️
@@ -117,6 +119,7 @@ after|Convidados|0|Agradecer aos convidados pela presença ✍️
 `;
 
 const essentialTitles = new Set([
+    INVITE_PARTNER_TASK_TITLE,
     'Reservar o espaço para a recepção 🍽️',
     'Escolher e reservar buffet ou serviço de catering 🍢',
     'Contratar o fotógrafo ou videomaker 📷',
@@ -156,7 +159,7 @@ export const DEFAULT_WEDDING_TASKS = taskRows.trim().split('\n').map((row, index
     [/lembrancinhas/i,'Lembrancinhas'],
     [/hospedagem/i,'Hospedagem'],
   ].find(([pattern]) => pattern.test(title));
-  return { title, category, essential: essentialTitles.has(title), phase, timelineGroup: period.label, position: index + 1, providerCategory: providerMatch?.[1] || null };
+  return { title, category, essential: essentialTitles.has(title), phase, timelineGroup: period.label, position: index + 1, providerCategory: providerMatch?.[1] || null, actionKey: title===INVITE_PARTNER_TASK_TITLE?'invite-partner':null };
 });
 
 export function checklistDueDate(eventDate, phase) {
