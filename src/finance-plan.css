@@ -21,6 +21,12 @@
 .plan-row>span{align-self:center;font-weight:700;color:#687e70}
 .plan-balance{font-size:14px;font-weight:600;color:#50675a}
 .plan-error{color:#a33d44;font-size:14px}
+.plan-add-entry{display:inline-flex;align-items:center;gap:5px;margin:5px 0}
+.plan-entry-label{display:flex;align-items:center;justify-content:space-between;margin-top:12px;color:#405b49}
+.plan-entry-label label{display:flex;align-items:center;gap:6px}
+.plan-entry-label input[type=checkbox]{width:18px;height:18px;min-height:0;padding:0}
+.plan-history{margin:14px 0;padding:12px;background:#f0f4ef;border-radius:9px;font-size:13px;color:#405b49}
+.plan-history p{margin:5px 0}
 .plan-form>.primary{margin-top:8px}
 @media(max-width:600px){.plan-modal{max-height:calc(100dvh - 12px);overflow-y:auto}.plan-generator>div{grid-template-columns:1fr 1fr}.plan-generator button{grid-column:1/-1}.plan-summary>div{padding:8px}.plan-summary strong{font-size:13px}.plan-row{grid-template-columns:18px minmax(0,1fr) minmax(0,1.2fr) 26px;gap:5px}.plan-modal input,.plan-modal select{font-size:14px;padding:7px 5px}}
 @media(max-width:480px){.plan-financial-fields{grid-template-columns:1fr}}

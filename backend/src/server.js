@@ -399,7 +399,7 @@ app.get('/api/bootstrap', async (_req,res,next) => {
       pool.query(`SELECT ${resources.vendors.columns},(SELECT count(*)::int FROM tasks t WHERE t.vendor_id=vendors.id) AS "linkedTasks" FROM vendors ORDER BY id DESC`),
       pool.query(`SELECT ${resources.tables.columns} FROM tables_plan ORDER BY id`),
       pool.query(`SELECT t.id,to_char(t.event_time,'HH24:MI') AS time,t.title,t.location,t.notes,t.assigned_to AS "assignedTo",t.vendor_id AS "vendorId",v.name AS "vendorName" FROM wedding_timeline t LEFT JOIN vendors v ON v.id=t.vendor_id ORDER BY t.event_time,t.id`),
-      pool.query(`SELECT p.id,p.vendor_id AS "vendorId",p.expense_id AS "expenseId",p.amount,p.due_date::text AS "dueDate",p.description,p.paid_at AS "paidAt",COALESCE(v.name,e.name) AS "targetName",CASE WHEN p.vendor_id IS NOT NULL THEN 'vendor' ELSE 'expense' END AS "targetType" FROM payments p LEFT JOIN vendors v ON v.id=p.vendor_id LEFT JOIN expenses e ON e.id=p.expense_id ORDER BY p.paid_at NULLS FIRST,p.due_date,p.id`),
+      pool.query(`SELECT p.id,p.vendor_id AS "vendorId",p.expense_id AS "expenseId",p.amount,p.due_date::text AS "dueDate",p.description,p.source,p.paid_at AS "paidAt",COALESCE(v.name,e.name) AS "targetName",CASE WHEN p.vendor_id IS NOT NULL THEN 'vendor' ELSE 'expense' END AS "targetType" FROM payments p LEFT JOIN vendors v ON v.id=p.vendor_id LEFT JOIN expenses e ON e.id=p.expense_id ORDER BY p.paid_at NULLS FIRST,p.due_date,p.id`),
       pool.query(`SELECT id,title,original_name AS "originalName",mime_type AS "mimeType",file_size AS "fileSize",vendor_id AS "vendorId",task_id AS "taskId",expense_id AS "expenseId",created_at AS "createdAt" FROM documents ORDER BY created_at DESC`),
       pool.query(`SELECT id,title,category,notes,due_date::text AS "dueDate",options,chosen_option AS "chosenOption",created_at AS "createdAt" FROM decisions ORDER BY chosen_option NULLS FIRST,due_date NULLS LAST,id DESC`),
     ]);
@@ -454,7 +454,7 @@ function splitInstallments(value,count){
   return Array.from({length:count},(_,index)=>(base+(index<extra?1:0))/100);
 }
 async function replaceVendorPlan(client,vendor){
-  const custom=await client.query("SELECT 1 FROM payments WHERE vendor_id=$1 AND source='custom-plan' LIMIT 1",[vendor.id]);
+  const custom=await client.query("SELECT 1 FROM payments WHERE vendor_id=$1 AND source IN ('custom-plan','entry-plan') LIMIT 1",[vendor.id]);
   if(custom.rowCount){
     const {rows:[sum]}=await client.query('SELECT COALESCE(SUM(amount),0) AS total FROM payments WHERE vendor_id=$1 AND paid_at IS NULL',[vendor.id]);
     if(Math.round(Number(sum.total)*100)>Math.round((Number(vendor.contractAmount)-Number(vendor.paidAmount))*100))throw Object.assign(new Error('O saldo não cobre as parcelas personalizadas. Ajuste o plano primeiro.'),{status:400});
@@ -567,14 +567,16 @@ app.patch('/api/payment-plans/:type/:id',async(req,res,next)=>{
     if(!Number.isFinite(amount)||amount<=0||amount>9999999999.99||Math.abs(amount*100-Math.round(amount*100))>0.00001||
       !/^\d{4}-\d{2}-\d{2}$/.test(date)||Number.isNaN(Date.parse(date+'T00:00:00Z'))||
       new Date(date+'T00:00:00Z').toISOString().slice(0,10)!==date)return invalid('Informe valores positivos com até duas casas e vencimentos válidos.');
-    normalized.push({id:item.id==null?null:String(item.id),amount:Math.round(amount*100)/100,date,description:String(item.description||'').trim().slice(0,180)});
+    const entry=item.kind==='entry';
+    normalized.push({id:item.id==null?null:String(item.id),amount:Math.round(amount*100)/100,date,entry,paid:entry&&item.paid===true,description:entry?'Entrada':String(item.description||'').trim().slice(0,180)});
   }
   const ids=normalized.filter(p=>p.id!==null).map(p=>p.id);
   if(new Set(ids).size!==ids.length)return invalid('Há parcelas duplicadas.');
+  if(normalized.some(p=>p.paid)&&!req.body?.financials)return invalid('Informe os dados financeiros ao registrar a entrada paga.');
   const [table,owner,totalColumn,paidColumn]=config,client=await pool.connect();
   try{
     await client.query('BEGIN');
-    const existing=await client.query(`SELECT id,paid_at,amount FROM payments WHERE ${owner}=$1 FOR UPDATE`,[id]);
+    const existing=await client.query(`SELECT id,paid_at,amount,source FROM payments WHERE ${owner}=$1 FOR UPDATE`,[id]);
     const target=await client.query(`SELECT ${totalColumn} AS total,${paidColumn} AS paid FROM ${table} WHERE id=$1 FOR UPDATE`,[id]);
     if(!target.rowCount){await client.query('ROLLBACK');return res.status(404).json({error:'Contrato ou despesa não encontrado.'})}
     const latest=await client.query(`SELECT id FROM payments WHERE ${owner}=$1`,[id]);
@@ -583,9 +585,12 @@ app.patch('/api/payment-plans/:type/:id',async(req,res,next)=>{
     }
     const pending=new Set(existing.rows.filter(p=>!p.paid_at).map(p=>String(p.id)));
     if(ids.some(id=>!pending.has(id))){await client.query('ROLLBACK');return res.status(409).json({error:'Uma parcela foi alterada ou já foi paga. Atualize a página.'})}
+    if(normalized.filter(p=>p.entry).length+existing.rows.filter(p=>p.paid_at&&p.source==='entry-plan').length>1){
+      await client.query('ROLLBACK');return invalid('O plano pode ter apenas uma entrada.');
+    }
     let totalCents=Math.round(Number(target.rows[0].total)*100),paidCents=Math.round(Number(target.rows[0].paid)*100);
     const financials=req.body?.financials;
-    if(financials&&type==='vendor'){
+    if(financials){
       const asCents=value=>{const n=Number(value);return Number.isFinite(n)&&n>=0&&n<=9999999999.99&&Math.abs(n*100-Math.round(n*100))<0.00001?Math.round(n*100):null};
       const contract=asCents(financials.total),opening=asCents(financials.openingPaid);
       const recorded=existing.rows.filter(p=>p.paid_at).reduce((n,p)=>n+Math.round(Number(p.amount)*100),0);
@@ -594,18 +599,21 @@ app.patch('/api/payment-plans/:type/:id',async(req,res,next)=>{
       }
       totalCents=contract;paidCents=opening+recorded;
     }
+    paidCents+=normalized.filter(p=>p.paid).reduce((n,p)=>n+Math.round(p.amount*100),0);
     const available=totalCents-paidCents;
-    const sum=normalized.reduce((n,p)=>n+Math.round(p.amount*100),0);
+    const sum=normalized.filter(p=>!p.paid).reduce((n,p)=>n+Math.round(p.amount*100),0);
     if(sum>available){await client.query('ROLLBACK');return invalid('A soma das parcelas supera o saldo a pagar.')}
     for(const old of pending)if(!ids.includes(old))await client.query('DELETE FROM payments WHERE id=$1',[old]);
     for(let i=0;i<normalized.length;i++){
       const p=normalized[i],description=p.description||`Parcela ${i+1}/${normalized.length}`;
-      if(p.id)await client.query("UPDATE payments SET amount=$1,due_date=$2,description=$3,source='custom-plan' WHERE id=$4",[p.amount,p.date,description,p.id]);
-      else await client.query(`INSERT INTO payments (${owner},amount,due_date,description,source) VALUES ($1,$2,$3,$4,'custom-plan')`,[id,p.amount,p.date,description]);
+      const source=p.entry?'entry-plan':'custom-plan';
+      if(p.id)await client.query("UPDATE payments SET amount=$1,due_date=$2,description=$3,source=$4,paid_at=CASE WHEN $5 THEN $2::date::timestamptz ELSE NULL END WHERE id=$6",[p.amount,p.date,description,source,p.paid,p.id]);
+      else await client.query(`INSERT INTO payments (${owner},amount,due_date,description,source,paid_at) VALUES ($1,$2,$3,$4,$5,CASE WHEN $6 THEN $3::date::timestamptz ELSE NULL END)`,[id,p.amount,p.date,description,source,p.paid]);
     }
     if(financials&&type==='vendor')await client.query(
       'UPDATE vendors SET contract_amount=$1,paid_amount=$2,payment_method=$3,payment_notes=$4 WHERE id=$5',
       [totalCents/100,paidCents/100,String(financials.method||'A combinar').slice(0,80),String(financials.notes||'').slice(0,1000),id]);
+    if(financials&&type==='expense')await client.query('UPDATE expenses SET amount=$1,paid=$2 WHERE id=$3',[totalCents/100,paidCents/100,id]);
     await client.query('COMMIT');res.json({ok:true});
   }catch(error){await client.query('ROLLBACK');next(error)}finally{client.release()}
 });
