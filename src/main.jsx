@@ -15,6 +15,7 @@ import { PaymentPlanModal } from './finance-plan.jsx';
 import './finance-plan.css';
 import './responsive.css';
 import './budget-layout.css';
+import './documents.css';
 
 const money = value => Number(value || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL', maximumFractionDigits: 2 });
 const formatDate = value => new Date(`${String(value).slice(0,10)}T12:00:00`).toLocaleDateString('pt-BR', { day:'2-digit', month:'short', year:'numeric' });
@@ -118,7 +119,7 @@ function App({onSignOut,signedInUser,onSwitchSpace}){
   const guardReadOnly=event=>{
     if(!viewAreas[view]||has(viewAreas[view]+'.write'))return;
     const button=event.target.closest('button');
-    if(button&&!button.closest('.agenda-filters,.agenda-actions,.document-download,.guest-copy-link,.task-budget-link,.decision-filters,.decision-filter-reset,.payment-filters,.payment-filter-reset,.task-action-link')){
+    if(button&&!button.closest('.agenda-filters,.agenda-actions,.document-download,.document-preview,.document-preview-dialog,.guest-copy-link,.task-budget-link,.decision-filters,.decision-filter-reset,.payment-filters,.payment-filter-reset,.task-action-link')){
       event.preventDefault();event.stopPropagation();
     }
   };
@@ -213,7 +214,7 @@ function App({onSignOut,signedInUser,onSwitchSpace}){
         </>}
 
         {view==='timeline'&&<TimelinePage events={timeline} vendors={vendors} onAdd={()=>add('timeline')} onEdit={event=>editRecord('timeline',event)} onDelete={remove}/>}
-        {view==='documents'&&<DocumentsPage documents={documents} vendors={vendors} tasks={tasks} expenses={expenses} refresh={refresh} notify={notify} onDelete={remove}/>}
+        {view==='documents'&&<DocumentsPage documents={documents} vendors={vendors} tasks={tasks} expenses={expenses} refresh={refresh} notify={notify} canEdit={has('documents.write')} onDelete={doc=>remove('documents',doc.id)}/>}
         {view==='users'&&has('access.manage')&&<UsersPage currentUser={signedInUser} notify={notify} initialInvite={inviteFromTask}/>}
         {view==='decisions'&&<DecisionsPage decisions={decisions} vendors={vendors} mutate={mutate} remove={remove}/>}
         {view==='tables'&&<><PageHead eyebrow="MAPA DO SALÃO" title={<>Organizador de <em>mesas</em></>} subtitle="Distribua os convidados confirmados pelo salão." action="Adicionar mesa" onAction={()=>add('table')}/><div className="seating-layout"><aside><h3>Convidados sem mesa</h3><p>Escolha uma mesa para acomodar cada pessoa confirmada.</p>{guests.filter(g=>g.status==='confirmed'&&!g.tableId).map(g=><div className="guest-seat" key={g.id}><span>{g.name}{g.plusOneName&&` + ${g.plusOneName}`}</span><select aria-label={`Mesa de ${g.name}`} disabled={!has('guests.write')} value="" onChange={e=>changeGuest(g,{tableId:Number(e.target.value)})}><option value="" disabled>Escolher mesa</option>{tables.map(t=>{const occupancy=guests.filter(x=>Number(x.tableId)===Number(t.id)).reduce((sum,x)=>sum+(x.status==='confirmed'&&x.plusOneName?2:1),0);return <option key={t.id} value={t.id} disabled={occupancy>=t.seats}>{t.name} ({occupancy}/{t.seats}){occupancy>=t.seats?' · cheia':''}</option>})}</select></div>)}{guests.filter(g=>g.status==='confirmed'&&!g.tableId).length===0&&<Empty>Todos estão acomodados.</Empty>}</aside><div className="floor">{tables.map(t=>{const placed=guests.filter(g=>Number(g.tableId)===Number(t.id));const occupancy=placed.reduce((sum,g)=>sum+(g.status==='confirmed'&&g.plusOneName?2:1),0);return <article className="table-card" key={t.id}><div><strong>{t.name}</strong><span>{occupancy} de {t.seats} lugares</span><div className="seated-list">{placed.map(g=><button key={g.id} title="Remover desta mesa" disabled={!has('guests.write')} onClick={()=>changeGuest(g,{tableId:null})}>{g.name.split(' ')[0]}{g.plusOneName?` + ${g.plusOneName.split(' ')[0]}`:''} ×</button>)}</div><button className="small-delete" onClick={()=>remove('tables',t.id)}>Excluir mesa</button></div></article>})}{!tables.length&&<Empty>Adicione mesas para começar a distribuir os convidados.</Empty>}</div></div></>}

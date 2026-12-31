@@ -58,6 +58,21 @@ test('casamentos isolados, convites e sessões', { skip: process.env.ALLOW_LOCAL
     assert.equal((await call(decisionPath,{method:'PATCH',token:a.token,body:{chosenOption:null}})).data.chosenOption,null);
     assert.equal((await call(decisionPath,{method:'DELETE',token:b.token})).status,404);
     assert.equal((await call(decisionPath,{method:'DELETE',token:a.token})).status,204);
+    const pdf=Buffer.from('%PDF-1.4\nDocumento de teste\n%%EOF');
+    const upload=await fetch(base+'/documents?'+new URLSearchParams({fileName:'teste.pdf',title:'Contrato de teste',category:'Contrato'}),{
+      method:'POST',headers:{Authorization:'Bearer '+a.token,'Content-Type':'application/pdf'},body:pdf,
+    });
+    assert.equal(upload.status,201,await upload.clone().text());
+    const document=await upload.json(),docPath='/documents/'+document.id;
+    assert.equal(document.category,'Contrato');
+    assert.equal((await call(docPath,{method:'PATCH',token:b.token,body:{category:'Intruso'}})).status,404);
+    assert.equal((await call(docPath,{method:'DELETE',token:b.token})).status,404);
+    assert.equal((await call(docPath,{method:'PATCH',token:a.token,body:{category:'Comprovante'}})).data.category,'Comprovante');
+    assert.equal((await call('/bootstrap',{token:a.token})).data.documents.find(d=>d.id===document.id).category,'Comprovante');
+    const file=await fetch(base+docPath+'/file',{headers:{Authorization:'Bearer '+a.token}});
+    assert.equal(file.status,200);assert.deepEqual(Buffer.from(await file.arrayBuffer()),pdf);
+    assert.equal((await call(docPath,{method:'DELETE',token:a.token})).status,204);
+    assert.equal((await call(docPath,{method:'DELETE',token:a.token})).status,404);
     const vendor=await call('/vendors',{method:'POST',token:a.token,body:{
       name:'Buffet de teste',category:'Buffet',status:'Contratado',contractAmount:6920,paidAmount:125,
     }});

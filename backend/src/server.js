@@ -30,7 +30,9 @@ const storageBucket = process.env.SUPABASE_STORAGE_BUCKET || 'wedding-documents'
 const allowedOrigins = new Set(String(process.env.CORS_ORIGINS || 'http://localhost:5173,http://127.0.0.1:5173').split(',').map(value => value.trim()).filter(Boolean));
 const localFirstUserSetup = process.env.NODE_ENV === 'development' && process.env.LOCAL_FIRST_USER_SETUP === 'true';
 app.set('trust proxy', Number(process.env.TRUST_PROXY || 0));
-app.use(helmet());
+app.use(helmet({contentSecurityPolicy:{directives:{
+  frameSrc:["'self'","blob:"],imgSrc:["'self'","data:","blob:"],
+}}}));
 app.use((req,res,next)=>{
   const origin=req.get('origin');
   if(origin&&!allowedOrigins.has(origin))return res.status(403).json({error:'Origem não autorizada.'});
@@ -286,6 +288,7 @@ async function initialize() {
     ALTER TABLE vendors ADD COLUMN IF NOT EXISTS first_payment_date date;
     ALTER TABLE payments ADD COLUMN IF NOT EXISTS source text NOT NULL DEFAULT 'manual';
     ALTER TABLE documents ADD COLUMN IF NOT EXISTS storage_provider text NOT NULL DEFAULT 'local'`);
+  await pool.query("ALTER TABLE documents ADD COLUMN IF NOT EXISTS category text NOT NULL DEFAULT 'Geral'");
   for(const table of ['settings','tasks','tables_plan','guests','expenses','vendors','wedding_timeline','payments','documents','decisions','app_users','app_sessions','app_profiles','app_migrations'])
     await pool.query(`ALTER TABLE ${table} ENABLE ROW LEVEL SECURITY`);
   await pool.query(`DO $$
@@ -479,7 +482,7 @@ app.get('/api/bootstrap', async (_req,res,next) => {
       pool.query(`SELECT ${resources.tables.columns} FROM tables_plan ORDER BY id`),
       pool.query(`SELECT t.id,to_char(t.event_time,'HH24:MI') AS time,t.title,t.location,t.notes,t.assigned_to AS "assignedTo",t.vendor_id AS "vendorId",v.name AS "vendorName" FROM wedding_timeline t LEFT JOIN vendors v ON v.id=t.vendor_id ORDER BY t.event_time,t.id`),
       pool.query(`SELECT p.id,p.vendor_id AS "vendorId",p.expense_id AS "expenseId",p.amount,p.due_date::text AS "dueDate",p.description,p.source,p.paid_at AS "paidAt",COALESCE(v.name,e.name) AS "targetName",CASE WHEN p.vendor_id IS NOT NULL THEN 'vendor' ELSE 'expense' END AS "targetType" FROM payments p LEFT JOIN vendors v ON v.id=p.vendor_id LEFT JOIN expenses e ON e.id=p.expense_id ORDER BY p.paid_at NULLS FIRST,p.due_date,p.id`),
-      pool.query(`SELECT id,title,original_name AS "originalName",mime_type AS "mimeType",file_size AS "fileSize",vendor_id AS "vendorId",task_id AS "taskId",expense_id AS "expenseId",created_at AS "createdAt" FROM documents ORDER BY created_at DESC`),
+      pool.query(`SELECT id,title,category,original_name AS "originalName",mime_type AS "mimeType",file_size AS "fileSize",vendor_id AS "vendorId",task_id AS "taskId",expense_id AS "expenseId",created_at AS "createdAt" FROM documents ORDER BY created_at DESC`),
       pool.query(`SELECT id,title,category,notes,due_date::text AS "dueDate",options,chosen_option AS "chosenOption",created_at AS "createdAt" FROM decisions ORDER BY chosen_option NULLS FIRST,due_date NULLS LAST,id DESC`),
     ]);
     const allowed=area=>can(_req.authUser,area+'.read');
@@ -820,6 +823,12 @@ app.patch('/api/decisions/:id',async(req,res,next)=>{
 app.delete('/api/decisions/:id',async(req,res,next)=>{try{const result=await pool.query('DELETE FROM decisions WHERE id=$1',[req.params.id]);if(!result.rowCount)return res.status(404).json({error:'Decisão não encontrada.'});res.status(204).end()}catch(error){next(error)}});
 
 const allowedDocuments=new Map([['application/pdf','.pdf'],['image/jpeg','.jpg'],['image/png','.png'],['image/webp','.webp'],['application/vnd.openxmlformats-officedocument.wordprocessingml.document','.docx']]);
+function documentCategory(value){
+  if(value===undefined||value==='')return 'Geral';
+  if(typeof value!=='string'||/[\u0000-\u001f\u007f]/.test(value))return null;
+  const category=value.trim();
+  return category.length<=80?(category||'Geral'):null;
+}
 function hasDocumentSignature(buffer,mimeType){
   if(mimeType==='application/pdf')return buffer.subarray(0,5).toString()==='%PDF-';
   if(mimeType==='image/jpeg')return buffer.length>=3&&buffer[0]===0xff&&buffer[1]===0xd8&&buffer[2]===0xff;
@@ -832,6 +841,8 @@ app.post('/api/documents',express.raw({type:[...allowedDocuments.keys()],limit:'
   try{
     const mimeType=String(req.headers['content-type']||'').split(';')[0],extension=allowedDocuments.get(mimeType);
     if(!extension||!Buffer.isBuffer(req.body)||req.body.length===0||!hasDocumentSignature(req.body,mimeType))return res.status(400).json({error:'O arquivo não corresponde a um PDF, imagem ou documento Word válido.'});
+    const category=documentCategory(req.query.category);
+    if(category===null)return res.status(400).json({error:'Informe uma categoria de até 80 caracteres.'});
     const vendorId=req.query.vendorId?Number(req.query.vendorId):null,taskId=req.query.taskId?Number(req.query.taskId):null,expenseId=req.query.expenseId?Number(req.query.expenseId):null;
     const originalName=path.basename(String(req.query.fileName||'documento').replaceAll('\\','/')).slice(0,180),title=String(req.query.title||originalName).trim().slice(0,180),storageName=`${randomUUID()}${extension}`;
     if(storageDriver==='supabase'){
@@ -843,13 +854,23 @@ app.post('/api/documents',express.raw({type:[...allowedDocuments.keys()],limit:'
     }
     let result;
     try{
-      result=await pool.query(`INSERT INTO documents (title,original_name,mime_type,file_size,storage_name,storage_provider,vendor_id,task_id,expense_id) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id,title,original_name AS "originalName",mime_type AS "mimeType",file_size AS "fileSize",vendor_id AS "vendorId",task_id AS "taskId",expense_id AS "expenseId",created_at AS "createdAt"`,[title,originalName,mimeType,req.body.length,storageName,storageDriver,vendorId,taskId,expenseId]);
+      result=await pool.query(`INSERT INTO documents (title,original_name,mime_type,file_size,storage_name,storage_provider,vendor_id,task_id,expense_id,category) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING id,title,category,original_name AS "originalName",mime_type AS "mimeType",file_size AS "fileSize",vendor_id AS "vendorId",task_id AS "taskId",expense_id AS "expenseId",created_at AS "createdAt"`,[title,originalName,mimeType,req.body.length,storageName,storageDriver,vendorId,taskId,expenseId,category]);
     }catch(error){
       if(storageDriver==='supabase')await storageClient.storage.from(storageBucket).remove([storageName]).catch(()=>{});
       else await unlink(path.join(documentsDir,storageName)).catch(()=>{});
       throw error;
     }
     res.status(201).json(result.rows[0]);
+  }catch(error){next(error)}
+});
+app.patch('/api/documents/:id',async(req,res,next)=>{
+  try{
+    if(req.body?.category===undefined)return res.status(400).json({error:'Informe a categoria do documento.'});
+    const category=documentCategory(req.body.category);
+    if(category===null)return res.status(400).json({error:'Informe uma categoria de até 80 caracteres.'});
+    const result=await pool.query('UPDATE documents SET category=$1 WHERE id=$2 RETURNING id,category',[category,req.params.id]);
+    if(!result.rowCount)return res.status(404).json({error:'Documento não encontrado.'});
+    res.json(result.rows[0]);
   }catch(error){next(error)}
 });
 app.get('/api/documents/:id/file',async(req,res,next)=>{
