@@ -2,6 +2,7 @@ export const MODULES = [
   ['settings','Configurações do casamento'], ['tasks','Agenda de tarefas'],
   ['guests','Convidados'], ['finance','Orçamento e fornecedores'], ['tables','Mesas'],
   ['timeline','Roteiro do dia'], ['decisions','Decisões'], ['documents','Documentos'],
+  ['site','Site do casamento'],
 ];
 
 export const PERMISSION_CATALOG = [

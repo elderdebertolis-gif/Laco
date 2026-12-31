@@ -6,7 +6,7 @@ import { seedChecklist } from './checklist-seed.js';
 const context = new AsyncLocalStorage();
 const legacyId = '00000000-0000-4000-8000-000000000001';
 const dataTables = ['settings','tasks','tables_plan','guests','expenses','vendors','wedding_timeline','payments','documents','decisions'];
-const scopedTables = [...dataTables,'tenant_profiles','tenant_members','tenant_invites'];
+const scopedTables = [...dataTables,'tenant_profiles','tenant_members','tenant_invites','wedding_sites','wedding_site_media'];
 const scopedIdentifier = new RegExp('(?<![\\w.])(' + scopedTables.join('|') + ')(?![\\w])','g');
 
 // Use views in the existing public schema. Managed PostgreSQL accounts may
@@ -199,6 +199,27 @@ export async function migrateTenancy(db) {
     if(!godparentMigration.rowCount){
       await client.query(`ALTER TABLE public.guests ADD COLUMN IF NOT EXISTS is_godparent boolean NOT NULL DEFAULT false`);
       await client.query("INSERT INTO public.app_migrations (id) VALUES ('guest-godparent-v1')");
+    }
+    const siteMigration=await client.query("SELECT 1 FROM public.app_migrations WHERE id='wedding-site-v1'");
+    if(!siteMigration.rowCount){
+      await client.query(`
+        CREATE TABLE IF NOT EXISTS public.wedding_sites (
+          tenant_id uuid PRIMARY KEY REFERENCES public.tenants(id) ON DELETE CASCADE,
+          slug text UNIQUE, draft jsonb NOT NULL, published jsonb,
+          updated_at timestamptz NOT NULL DEFAULT now(), published_at timestamptz
+        );
+        CREATE TABLE IF NOT EXISTS public.wedding_site_media (
+          id uuid PRIMARY KEY, tenant_id uuid NOT NULL REFERENCES public.tenants(id) ON DELETE CASCADE,
+          filename text NOT NULL, mime_type text NOT NULL, content bytea NOT NULL,
+          created_at timestamptz NOT NULL DEFAULT now()
+        );
+        CREATE INDEX IF NOT EXISTS wedding_site_media_tenant_idx ON public.wedding_site_media(tenant_id);
+        UPDATE public.tenant_profiles SET permissions=array_append(permissions,'site.read')
+          WHERE 'settings.read'=ANY(permissions) AND NOT 'site.read'=ANY(permissions);
+        UPDATE public.tenant_profiles SET permissions=array_append(permissions,'site.write')
+          WHERE 'settings.write'=ANY(permissions) AND NOT 'site.write'=ANY(permissions);
+      `);
+      await client.query("INSERT INTO public.app_migrations (id) VALUES ('wedding-site-v1')");
     }
     for (const table of scopedTables) {
       await client.query(`ALTER TABLE public.${table} ENABLE ROW LEVEL SECURITY`);

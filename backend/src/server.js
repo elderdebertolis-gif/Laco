@@ -13,6 +13,7 @@ import { can, DEFAULT_PROFILES } from './profiles.js';
 import { createAccessRouter } from './access-routes.js';
 import { createGuestRouter, saveRsvp } from './guest-routes.js';
 import { seatCouple } from './seating.js';
+import { createWeddingSiteRouter } from './wedding-site.js';
 import { createTenant, migrateTenancy, tenantPool, withTenant } from './tenancy.js';
 import { ensureChecklist } from './checklist-seed.js';
 
@@ -40,14 +41,18 @@ app.use((req,res,next)=>{
   if(origin&&!allowedOrigins.has(origin))return res.status(403).json({error:'Origem não autorizada.'});
   if(origin){
     res.setHeader('Access-Control-Allow-Origin',origin);
-    res.setHeader('Access-Control-Allow-Headers','Authorization, Content-Type');
-    res.setHeader('Access-Control-Allow-Methods','GET, POST, PATCH, DELETE, OPTIONS');
+    res.setHeader('Access-Control-Allow-Headers','Authorization, Content-Type, X-File-Name');
+    res.setHeader('Access-Control-Allow-Methods','GET, POST, PUT, PATCH, DELETE, OPTIONS');
     res.setHeader('Vary','Origin');
   }
   if(req.method==='OPTIONS')return res.sendStatus(204);
   next();
 });
-app.use(express.json({ limit: '1mb' }));
+app.use((req,res,next)=>{
+  if(req.method==='POST'&&req.path==='/api/wedding-site/media')
+    return express.raw({type:['image/jpeg','image/png','image/webp'],limit:'5mb'})(req,res,next);
+  express.json({limit:'1mb'})(req,res,next);
+});
 const documentsDir = process.env.DOCUMENTS_DIR || '/data/documents';
 const frontendDir = process.env.FRONTEND_DIR || '';
 const apiLimiter=rateLimit({windowMs:15*60*1000,limit:600,standardHeaders:'draft-8',legacyHeaders:false,message:{error:'Muitas solicitações. Tente novamente em alguns minutos.'}});
@@ -68,7 +73,7 @@ async function requireAccess(req,res,next){
     if(!rows.length)return res.status(401).json({error:'Sua sessão expirou. Entre novamente.'});
     req.authUser={id:rows[0].id,email:rows[0].email,name:rows[0].name,role:rows[0].role,organizerType:rows[0].organizerType,profileName:rows[0].profileName,permissions:rows[0].permissions,tenantId:rows[0].tenantId,tenantName:rows[0].tenantName};
     req.authSessionHash=rows[0].tokenHash;
-    const area={tasks:'tasks',guests:'guests',vendors:'finance',expenses:'finance',payments:'finance','payment-plans':'finance',tables:'tables','couple-seating':'tables',timeline:'timeline',decisions:'decisions',documents:'documents'}[req.path.split('/')[1]];
+    const area={tasks:'tasks',guests:'guests',vendors:'finance',expenses:'finance',payments:'finance','payment-plans':'finance',tables:'tables','couple-seating':'tables',timeline:'timeline',decisions:'decisions',documents:'documents','wedding-site':'site'}[req.path.split('/')[1]];
     if(area&&!can(req.authUser,`${area}.${req.method==='GET'?'read':'write'}`))return res.status(403).json({error:'Seu perfil não tem permissão para esta operação.'});
     if(/^\/space\/?$/.test(req.path)&&!can(req.authUser,'settings.write'))return res.status(403).json({error:'Você não pode editar o espaço.'});
     if(/^\/settings\/?$/.test(req.path)&&req.method==='PATCH'){
@@ -116,7 +121,10 @@ app.use('/api',(req,res,next)=>{
   const publicAuthSetup=req.method==='POST'&&req.path==='/auth/setup';
   const publicSignup=req.method==='POST'&&['/auth/register','/auth/accept-invite'].includes(req.path);
   const publicRsvp=/^\/rsvp\/[^/]+\/?$/.test(req.path)&&['GET','PATCH'].includes(req.method);
-  if(publicHealth||publicAuthStatus||publicLogin||publicAuthSetup||publicSignup||publicRsvp)return next();
+  const publicSite=(req.method==='GET'&&/^\/wedding-sites\/[^/]+(?:\/media\/[^/]+)?\/?$/.test(req.path))||
+    (req.method==='POST'&&/^\/wedding-sites\/[^/]+\/resolve\/?$/.test(req.path));
+  if(publicSite&&req.method==='POST')return rsvpLimiter(req,res,next);
+  if(publicHealth||publicAuthStatus||publicLogin||publicAuthSetup||publicSignup||publicRsvp||publicSite)return next();
   apiLimiter(req,res,()=>requireAccess(req,res,next));
 });
 
@@ -473,6 +481,7 @@ app.post('/api/auth/password',loginLimiter,async(req,res,next)=>{
 });
 
 app.use('/api',createAccessRouter(pool,requireAdmin));
+app.use('/api',createWeddingSiteRouter(db));
 
 app.get('/api/bootstrap', async (_req,res,next) => {
   try {
@@ -492,7 +501,9 @@ app.get('/api/bootstrap', async (_req,res,next) => {
       pool.query(`SELECT id,title,category,notes,due_date::text AS "dueDate",options,chosen_option AS "chosenOption",created_at AS "createdAt" FROM decisions ORDER BY chosen_option NULLS FIRST,due_date NULLS LAST,id DESC`),
     ]);
     const allowed=area=>can(_req.authUser,area+'.read');
+    const site=await db.query('SELECT slug FROM public.wedding_sites WHERE tenant_id=$1 AND published IS NOT NULL',[_req.authUser.tenantId]);
     res.json({
+      publicSiteSlug:allowed('guests')||allowed('site')?site.rows[0]?.slug||null:null,
       settings:{...(allowed('settings')?{weddingDate:settings.rows[0]?.weddingDate,coupleName:settings.rows[0]?.coupleName}:{}),
         ...(allowed('finance')?{budget:settings.rows[0]?.budget}:{})},
       couple:allowed('tables')||allowed('settings')?{
@@ -1018,6 +1029,7 @@ if(frontendDir){
   const serve=express.static(frontendDir,{index:'index.html',dotfiles:'deny'});
   app.use((req,res,next)=>req.path.startsWith('/api/')?next():serve(req,res,next));
   app.get('/rsvp/:token',(_req,res)=>res.sendFile(path.join(frontendDir,'index.html')));
+  app.get('/casamento/:slug',(_req,res)=>res.sendFile(path.join(frontendDir,'index.html')));
 }
 
 app.use((error,_req,res,_next)=>{

@@ -16,6 +16,8 @@ import { SpaceEditor } from './space.jsx';
 import { SeatingPage } from './seating.jsx';
 import { GuestsTable } from './guests-table.jsx';
 import { GuestEditor } from './guest-editor.jsx';
+import { WeddingSiteEditor } from './wedding-site-editor.jsx';
+import { PublicWeddingSite } from './wedding-site-public.jsx';
 import { buffetSummary } from './guest-counts.js';
 import { PaymentPlanModal } from './finance-plan.jsx';
 import './finance-plan.css';
@@ -28,7 +30,7 @@ const formatDate = value => new Date(`${String(value).slice(0,10)}T12:00:00`).to
 const today = () => new Date().toISOString().slice(0,10);
 const taskPhases = ['De 10 a 12 meses','De 7 a 9 meses','De 4 a 6 meses','De 2 a 3 meses','Último mês','2 Semanas','Última semana','Último dia','Depois do casamento'];
 const taskCategories = ['Planejamento','Orçamento','Convidados','Cerimônia','Recepção','Fotografia e vídeo','Música','Convites','Lua de mel','Trajes e acessórios','Trâmites de casamento','Flores e decoração','Detalhes do casamento','Alianças','Lista de presentes','Transporte','Beleza e saúde','Fornecedores'];
-const viewAreas={tasks:'tasks',guests:'guests',budget:'finance',vendors:'finance',tables:'tables',timeline:'timeline',decisions:'decisions',documents:'documents'};
+const viewAreas={tasks:'tasks',guests:'guests',site:'site',budget:'finance',vendors:'finance',tables:'tables',timeline:'timeline',decisions:'decisions',documents:'documents'};
 const providerCategories = ['Assessoria e cerimonialista','Espaço da cerimônia ou recepção','Buffet, bolo e doces','Celebrante','Fotografia e vídeo','Música','Flores e decoração','Convites','Lua de mel','Trajes e acessórios','Alianças','Transporte','Beleza e saúde','Lembrancinhas','Hospedagem','Outros'];
 const budgetCategories = [...new Set([...providerCategories,'Cartório e documentação','Bolo e doces','Presentes e lembranças'])];
 const phaseMonthsBefore = {'De 10 a 12 meses':10,'De 7 a 9 meses':7,'De 4 a 6 meses':4,'De 2 a 3 meses':2};
@@ -101,7 +103,7 @@ function App({onSignOut,signedInUser,onSwitchSpace}){
   const categoryOptions=[...new Set(tasks.map(t=>t.category).filter(Boolean))].sort((a,b)=>taskCategories.indexOf(a)-taskCategories.indexOf(b)||a.localeCompare(b,'pt-BR'));
   const orderedTaskGroups=taskPhases.map(phase=>({phase,tasks:filteredTasks.filter(t=>t.phase===phase)})).filter(group=>group.tasks.length);
   const downloadTasks=()=>{const rows=[['Tarefa','Categoria','Prazo','Data','Status','Essencial'],...tasks.map(t=>[t.title,t.category,t.phase,t.date||'',t.done?'Completa':'Pendente',t.essential?'Sim':'Não'])];const csv='\uFEFF'+rows.map(row=>row.map(value=>`"${String(value).replaceAll('"','""')}"`).join(';')).join('\r\n');const link=document.createElement('a');link.href=URL.createObjectURL(new Blob([csv],{type:'text/csv;charset=utf-8'}));link.download='agenda-de-tarefas.csv';link.click();URL.revokeObjectURL(link.href)};
-  const nav=[['dashboard','Visão geral',LayoutDashboard],['tasks','Agenda de tarefas',ListChecks],['guests','Convidados',Users],['budget','Orçamento',Wallet],['tables','Mesas',Armchair],['timeline','Roteiro do dia',Clock3],['decisions','Decisões',GitBranch],['documents','Documentos',FileText]];
+  const nav=[['dashboard','Visão geral',LayoutDashboard],['tasks','Agenda de tarefas',ListChecks],['guests','Convidados',Users],['site','Site do casamento',Heart],['budget','Orçamento',Wallet],['tables','Mesas',Armchair],['timeline','Roteiro do dia',Clock3],['decisions','Decisões',GitBranch],['documents','Documentos',FileText]];
   if(has('access.manage'))nav.push(['users','Organizadores',Users]);
   const add=(type)=>setModal(type);
   const editRecord=(type,record)=>{
@@ -136,7 +138,7 @@ function App({onSignOut,signedInUser,onSwitchSpace}){
   const guardReadOnly=event=>{
     if(!viewAreas[view]||has(viewAreas[view]+'.write'))return;
     const button=event.target.closest('button');
-    if(button&&!button.closest('.agenda-filters,.agenda-actions,.document-download,.document-preview,.document-preview-dialog,.guest-copy-link,.task-budget-link,.decision-filters,.decision-filter-reset,.payment-filters,.payment-filter-reset,.task-action-link,.seating-interactive')){
+    if(button&&!button.closest('.agenda-filters,.agenda-actions,.document-download,.document-preview,.document-preview-dialog,.guest-copy-link,.task-budget-link,.decision-filters,.decision-filter-reset,.payment-filters,.payment-filter-reset,.task-action-link,.seating-interactive,.wse-tabs,.wse-preview,.wse-expanded')){
       event.preventDefault();event.stopPropagation();
     }
   };
@@ -203,12 +205,13 @@ function App({onSignOut,signedInUser,onSwitchSpace}){
           <p className="guest-count-note">{buffet.excluded} pessoas confirmadas fora do buffet · {invitations.filter(g=>g.status==='declined').length} convites recusados. Crianças de qualquer idade ocupam um lugar na mesa.</p>
           <Toolbar search={guestSearch} setSearch={setGuestSearch} placeholder="Buscar convidado"><select aria-label="Filtrar confirmação" value={guestFilter} onChange={e=>setGuestFilter(e.target.value)}><option value="all">Todos</option><option value="confirmed">Confirmados</option><option value="pending">Aguardando</option><option value="declined">Não irão</option></select>
             <label className="guest-filter-check"><input type="checkbox" checked={godparentsOnly} onChange={e=>setGodparentsOnly(e.target.checked)}/>Padrinhos</label></Toolbar>
-          <GuestsTable guests={guests} search={guestSearch} filter={guestFilter} godparentsOnly={godparentsOnly} canEdit={has('guests.write')}
+          <GuestsTable guests={guests} siteSlug={data?.publicSiteSlug} search={guestSearch} filter={guestFilter} godparentsOnly={godparentsOnly} canEdit={has('guests.write')}
             onStatus={(g,status)=>changeGuest(g,{status})}
             onEdit={g=>editRecord('guest',g)} onDelete={g=>remove('guests',g.id)}
             notify={notify} formatDate={formatDate}/>
         </>}
 
+        {view==='site'&&<WeddingSiteEditor timeline={timeline} settings={settings} canEdit={has('site.write')} notify={notify} onPublished={refresh}/>}
         {view==='budget'&&<>
           <PageHead eyebrow="FINANÇAS" title={<>Orçamento do <em>casamento</em></>} subtitle="Veja o que foi contratado, pago e ainda falta pagar." action="Adicionar despesa" onAction={()=>add('expense')}/>
           <section className="budget-summary-grid">
@@ -293,4 +296,5 @@ function Modal({type,settings={},vendors=[],expenses=[],initialValues={},close,s
 }
 
 const rsvpMatch=window.location.pathname.match(/^\/rsvp\/([^/]+)\/?$/);
-createRoot(document.getElementById('root')).render(rsvpMatch?<RsvpPage token={decodeURIComponent(rsvpMatch[1])}/>:<AuthGate><App/></AuthGate>);
+const siteMatch=window.location.pathname.match(/^\/casamento\/([^/]+)\/?$/);
+createRoot(document.getElementById('root')).render(siteMatch?<PublicWeddingSite slug={decodeURIComponent(siteMatch[1])}/>:rsvpMatch?<RsvpPage token={decodeURIComponent(rsvpMatch[1])}/>:<AuthGate><App/></AuthGate>);

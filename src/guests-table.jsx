@@ -10,7 +10,7 @@ function GuestStatus({guest,disabled,onChange}){
   </select>;
 }
 
-export function GuestsTable({guests,search,filter,godparentsOnly,canEdit,onStatus,onEdit,onDelete,notify,formatDate}){
+export function GuestsTable({guests,siteSlug,search,filter,godparentsOnly,canEdit,onStatus,onEdit,onDelete,notify,formatDate}){
   const groups=new Map();
   for(const guest of guests){
     const key=guest.invitationGroup||guest.id;
@@ -20,7 +20,7 @@ export function GuestsTable({guests,search,filter,godparentsOnly,canEdit,onStatu
   const visible=[...groups.entries()].filter(([,people])=>
     (!godparentsOnly||people.some(p=>p.isGodparent))&&
     people.some(g=>g.name.toLowerCase().includes(search.toLowerCase())&&(filter==='all'||g.status===filter)));
-  const copy=guest=>navigator.clipboard.writeText(`${window.location.origin}/rsvp/${guest.rsvpToken}`)
+  const copy=guest=>navigator.clipboard.writeText(siteSlug?`${window.location.origin}/casamento/${siteSlug}?convite=${guest.rsvpToken}`:`${window.location.origin}/rsvp/${guest.rsvpToken}`)
     .then(()=>notify('Link de RSVP copiado')).catch(()=>notify('Não foi possível copiar o link'));
   return <section className="guest-invitation-list" aria-label="Convites">
     {visible.map(([key,people])=>{
