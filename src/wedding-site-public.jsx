@@ -135,7 +135,7 @@ export function WeddingSiteView({site,mediaUrl,preview=false,messages=[]}){
   const slides=cover?[cover,...(site.coverSlideshow&&coverStyle==='photo'?gallery.map(g=>g.url).filter(url=>url!==cover):[])]:[];
   const gifts=(site.gifts||[]).filter(g=>g.name);
   const nav=[site.story&&['historia','Nossa história'],site.events?.length>0&&['evento','O evento'],
-    gallery.length>0&&['fotos','Fotos'],(gifts.length>0||https(site.giftsUrl))&&['presentes','Presentes'],
+    gallery.length>0&&['fotos','Fotos'],(gifts.length>0||https(site.giftsUrl)||site.pix?.enabled)&&['presentes','Presentes'],
     site.showMessages&&['recados','Recados'],site.showRsvp&&['confirmacao','RSVP']].filter(Boolean);
   const style={'--ws-accent':site.accentColor,'--ws-on-accent':onAccent(site.accentColor),'--ws-bg':site.backgroundColor,
     '--ws-ink':site.textColor,'--ws-font':siteFontFamilies[site.font]||siteFontFamilies.editorial,
@@ -177,7 +177,7 @@ export function WeddingSiteView({site,mediaUrl,preview=false,messages=[]}){
       <p className="ws-kicker">ORIENTAÇÕES</p><h2>Traje</h2><p className="ws-prose">{site.dressCode}</p></div></section>,
     travel:site.travel&&<section className="ws-section" id="viagem"><div className="ws-inner">
       <p className="ws-kicker">PARA OS CONVIDADOS</p><h2>Hospedagem e transporte</h2><p className="ws-prose">{site.travel}</p></div></section>,
-    gifts:(gifts.length>0||https(site.giftsUrl))&&<section className="ws-section ws-detail" id="presentes"><div className="ws-inner">
+    gifts:(gifts.length>0||https(site.giftsUrl)||site.pix?.enabled)&&<section className="ws-section ws-detail" id="presentes"><div className="ws-inner">
       <p className="ws-kicker">CARINHO</p><h2>Lista de presentes</h2>
       <SiteGifts gifts={gifts} pix={site.pix||{}} externalUrl={site.giftsUrl} mediaUrl={mediaUrl} preview={preview}/>
       </div></section>,

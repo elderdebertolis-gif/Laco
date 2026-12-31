@@ -367,7 +367,8 @@ export function WeddingSiteEditor({timeline,settings,canEdit,notify,onPublished}
             <div className="wse-item wse-pix-settings"><h3>Configuração Pix</h3>
               <Toggle label="Receber presentes por Pix" checked={site.pix?.enabled} onChange={v=>update('pix',{...site.pix,enabled:v})}/>
               {site.pix?.enabled&&<>
-                <p>A chave será exibida no site publicado. Prefira uma chave aleatória se quiser evitar divulgar dados pessoais.</p>
+                <p>O botão “Presentear com Pix” abrirá a chave e o QR Code no site. Você pode receber um valor livre mesmo sem cadastrar presentes.</p>
+                <p>Prefira uma chave aleatória se quiser evitar divulgar dados pessoais. Salve e publique para atualizar o site.</p>
                 <Field label="Chave Pix" value={site.pix?.key} onChange={v=>update('pix',{...site.pix,key:v})} maxLength={77}/>
                 <Field label="Nome do recebedor" value={site.pix?.recipient} onChange={v=>update('pix',{...site.pix,recipient:v})} maxLength={25}/>
                 <Field label="Cidade do recebedor" value={site.pix?.city} onChange={v=>update('pix',{...site.pix,city:v})} maxLength={15}/>

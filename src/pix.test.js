@@ -8,4 +8,7 @@ test('CRC16 CCITT e Pix com valor em centavos',()=>{
   assert.equal(payload.slice(-4),crc16(payload.slice(0,-4)));
   assert.equal(pixPayload({key:'',recipient:'João',city:'SP'},100),'');
   assert.equal(pixPayload({key:'a@b.com',recipient:'João',city:'SP'},0),'');
+  const free=pixPayload({key:'a@b.com',recipient:'João',city:'SP'});
+  assert.ok(free);assert.equal(free.slice(-4),crc16(free.slice(0,-4)));
+  assert.ok(!free.includes('54040.00'));
 });
