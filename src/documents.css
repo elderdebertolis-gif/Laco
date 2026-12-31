@@ -1,10 +1,14 @@
 .document-fields.document-fields-extended{grid-template-columns:repeat(3,minmax(0,1fr)) auto}
 .document-filters{display:flex;flex-wrap:wrap;gap:12px;padding:14px 20px;border-bottom:1px solid #edf0ed}
 .document-filters label{display:grid;gap:5px;min-width:170px;font-size:12px;font-weight:600;color:var(--ink)}
-.document-filters select,.document-fields-extended input,.document-fields-extended select{
+.document-filters select,.document-fields-extended input,.document-fields-extended select,.document-category-picker input,.document-category-picker select{
   width:100%;min-width:0;min-height:40px;border:1px solid var(--border);border-radius:8px;
   padding:8px 10px;background:#fff;color:var(--ink);font:500 13px "DM Sans",sans-serif
 }
+.document-category-picker{display:grid;gap:5px;min-width:0}
+.document-category-picker label span{display:block;color:#65736d;font-size:11px;font-weight:600}
+.document-category-picker label:has(input){display:grid;gap:5px}
+.modal .document-category-picker{margin:12px 0}
 .document-row.document-row-extended{grid-template-columns:38px minmax(120px,1fr) minmax(100px,170px) auto}
 .document-meta{display:grid;gap:4px;min-width:0;color:var(--muted);font-size:11px;overflow-wrap:anywhere}
 .document-category-tag{justify-self:start;border-radius:15px;background:#eef4ef;color:#506b57;padding:4px 8px;font-size:11px}
