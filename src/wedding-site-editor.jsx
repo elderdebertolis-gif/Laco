@@ -119,8 +119,8 @@ export function WeddingSiteEditor({timeline,settings,canEdit,notify,onPublished}
     setBusy(true);setError('');
     try{
       for(const file of files){
-        if(!['image/jpeg','image/png','image/webp'].includes(file.type)||file.size>5*1024*1024)
-          throw Error('Escolha fotos JPEG, PNG ou WebP de até 5 MB cada.');
+        if(!['image/jpeg','image/png','image/webp'].includes(file.type)||file.size>20*1024*1024)
+          throw Error('Escolha fotos JPEG, PNG ou WebP de até 20 MB cada.');
         const response=await authenticatedFetch('/wedding-site/media',{method:'POST',
           headers:{'Content-Type':file.type,'X-File-Name':encodeURIComponent(file.name)},body:file});
         const item=await response.json();
@@ -258,7 +258,7 @@ export function WeddingSiteEditor({timeline,settings,canEdit,notify,onPublished}
             <Toggle label="Exibir confirmação de presença" checked={site.showRsvp} onChange={v=>update('showRsvp',v)}/>
           </>}
           {tab==='photos'&&<>
-            <h2>Fotos do casal</h2><p>Escolha as fotos da galeria em carrossel. Envie imagens JPEG, PNG ou WebP de até 5 MB cada.</p>
+            <h2>Fotos do casal</h2><p>Envie imagens JPEG, PNG ou WebP de até 20 MB. As novas fotos são otimizadas automaticamente.</p>
             <Toggle label="Avançar fotos automaticamente no carrossel" checked={site.galleryAutoplay} onChange={v=>update('galleryAutoplay',v)}/>
             <label className="wse-upload"><ImagePlus size={18}/>Enviar fotos<input type="file" accept="image/jpeg,image/png,image/webp" multiple
               onChange={e=>{const files=Array.from(e.target.files||[]);e.target.value='';if(files.length)upload(files)}}/></label>

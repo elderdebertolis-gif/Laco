@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { randomUUID } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
+import sharp from 'sharp';
 import { defaultSite, normalizeSite, validSlug, withWorkspace } from '../src/wedding-site.js';
 
 test('configuração inicial usa o espaço e limita campos públicos',()=>{
@@ -47,12 +48,20 @@ test('rascunho, publicação, mídia e RSVP isolados por espaço',{skip:process.
   const other=(await call('/wedding-site','GET',undefined,b)).data;
   const slug=initial.draft.slug;
   assert.equal((await call('/wedding-sites/'+slug)).status,404);
-  const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aXioAAAAASUVORK5CYII=','base64');
+  const png=await sharp({create:{width:8,height:8,channels:3,background:'#778866'}}).png().toBuffer();
   const media=await call('/wedding-site/media','POST',png,a,{'Content-Type':'image/png','X-File-Name':'capa.png'});
   assert.equal(media.status,201);
   assert.equal((await call('/wedding-site/media/'+media.data.id,'GET',undefined,b)).status,404);
   const giftMedia=await call('/wedding-site/media','POST',png,a,{'Content-Type':'image/png','X-File-Name':'presente.png'});
   assert.equal(giftMedia.status,201);
+  const large=await sharp(randomBytes(1600*1600*3),{raw:{width:1600,height:1600,channels:3}}).png().toBuffer();
+  assert.ok(large.length>5*1024*1024);
+  const largeUpload=await call('/wedding-site/media','POST',large,a,{'Content-Type':'image/png','X-File-Name':'grande.png'});
+  assert.equal(largeUpload.status,201);assert.equal(largeUpload.data.filename,'grande.webp');
+  const optimized=await call('/wedding-site/media/'+largeUpload.data.id,'GET',undefined,a);
+  assert.equal((await sharp(optimized.data).metadata()).format,'webp');
+  assert.ok(optimized.data.length<large.length);
+  assert.equal((await call('/wedding-site/media','POST',Buffer.alloc(20*1024*1024+1),a,{'Content-Type':'image/png'})).status,413);
   assert.equal((await call('/wedding-site','PUT',{...other.draft,gifts:[{name:'Outro',imageId:giftMedia.data.id}]},b)).status,400);
   assert.equal((await call('/wedding-site','PUT',{...other.draft,coverId:media.data.id},b)).status,400);
   const draft={...initial.draft,coverStyle:'photo',coverId:media.data.id,coverSlideshow:true,gallery:[media.data.id],

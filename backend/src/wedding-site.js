@@ -1,5 +1,6 @@
-import { Router } from 'express';
+import { Router, raw } from 'express';
 import { randomUUID } from 'node:crypto';
+import { compressSiteImage, MAX_SITE_IMAGE_BYTES } from './site-image.js';
 
 const fail=(status,message)=>Object.assign(new Error(message),{httpStatus:status});
 const handle=fn=>async(req,res,next)=>{
@@ -136,10 +137,13 @@ export function createWeddingSiteRouter(db){
     await db.query('UPDATE public.wedding_sites SET slug=NULL,published=NULL,published_at=NULL WHERE tenant_id=$1',[req.authUser.tenantId]);
     res.status(204).end();
   }));
-  router.post('/wedding-site/media',handle(async(req,res)=>{
+  router.post('/wedding-site/media',raw({type:['image/jpeg','image/png','image/webp'],limit:MAX_SITE_IMAGE_BYTES}),handle(async(req,res)=>{
     const type=String(req.get('content-type')||'').split(';')[0],buffer=req.body;
-    if(!matchesImage(buffer,type)||buffer.length>5*1024*1024)throw fail(400,'Envie uma imagem JPEG, PNG ou WebP de até 5 MB.');
-    const filename=text(decodeURIComponent(String(req.get('x-file-name')||'Foto')),150)||'Foto';
+    if(!matchesImage(buffer,type)||buffer.length>MAX_SITE_IMAGE_BYTES)throw fail(400,'Envie uma imagem JPEG, PNG ou WebP de até 20 MB.');
+    let originalName;
+    try{originalName=decodeURIComponent(String(req.get('x-file-name')||'Foto'))}catch{throw fail(400,'Nome de arquivo inválido.')}
+    const filename=(text(originalName.replace(/\.[^.]+$/,''),145)||'Foto')+'.webp';
+    const compressed=await compressSiteImage(buffer);
     const id=req.authUser.tenantId,client=await db.connect();
     try{
       await client.query('BEGIN');
@@ -147,7 +151,7 @@ export function createWeddingSiteRouter(db){
       const count=await client.query('SELECT count(*)::int AS n FROM public.wedding_site_media WHERE tenant_id=$1',[id]);
       if(count.rows[0].n>=40)throw fail(409,'A biblioteca comporta até 40 fotos.');
       const mediaId=randomUUID();
-      await client.query('INSERT INTO public.wedding_site_media (id,tenant_id,filename,mime_type,content) VALUES ($1,$2,$3,$4,$5)',[mediaId,id,filename,type,buffer]);
+      await client.query('INSERT INTO public.wedding_site_media (id,tenant_id,filename,mime_type,content) VALUES ($1,$2,$3,$4,$5)',[mediaId,id,filename,'image/webp',compressed]);
       await client.query('COMMIT');res.status(201).json({id:mediaId,filename});
     }catch(e){await client.query('ROLLBACK').catch(()=>{});throw e}finally{client.release()}
   }));

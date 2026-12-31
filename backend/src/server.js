@@ -48,11 +48,7 @@ app.use((req,res,next)=>{
   if(req.method==='OPTIONS')return res.sendStatus(204);
   next();
 });
-app.use((req,res,next)=>{
-  if(req.method==='POST'&&req.path==='/api/wedding-site/media')
-    return express.raw({type:['image/jpeg','image/png','image/webp'],limit:'5mb'})(req,res,next);
-  express.json({limit:'1mb'})(req,res,next);
-});
+app.use(express.json({limit:'1mb'}));
 const documentsDir = process.env.DOCUMENTS_DIR || '/data/documents';
 const frontendDir = process.env.FRONTEND_DIR || '';
 const apiLimiter=rateLimit({windowMs:15*60*1000,limit:600,standardHeaders:'draft-8',legacyHeaders:false,message:{error:'Muitas solicitações. Tente novamente em alguns minutos.'}});
@@ -1032,13 +1028,15 @@ if(frontendDir){
   app.get('/casamento/:slug',(_req,res)=>res.sendFile(path.join(frontendDir,'index.html')));
 }
 
-app.use((error,_req,res,_next)=>{
+app.use((error,req,res,_next)=>{
   if(error.code==='23503')return res.status(400).json({error:'O registro vinculado não existe neste espaço.'});
   if(error.code==='23505')return res.status(409).json({error:'Já existe um registro com esses dados.'});
   if(error.status===403)return res.status(403).json({error:error.message});
   console.error(error);
   const status=error.status===413?413:500;
-  res.status(status).json({ error: status===413?'O arquivo ultrapassa o limite de 8 MB.':'Não foi possível concluir a operação.' });
+  res.status(status).json({ error: status===413
+    ?(req.path==='/api/wedding-site/media'?'A foto ultrapassa o limite de 20 MB.':'O arquivo ultrapassa o limite de 8 MB.')
+    :'Não foi possível concluir a operação.' });
 });
 
 const port=Number(process.env.PORT||3001);
