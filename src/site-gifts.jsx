@@ -1,5 +1,5 @@
 import React,{useEffect,useMemo,useRef,useState} from 'react';
-import {Copy,ExternalLink,Gift,Minus,Plus,QrCode,ShoppingBag,Trash2,X} from 'lucide-react';
+import {Copy,Gift,Minus,Plus,QrCode,ShoppingBag,Trash2,X} from 'lucide-react';
 import {pixPayload} from './pix.js';
 
 const money=cents=>(cents/100).toLocaleString('pt-BR',{style:'currency',currency:'BRL'});
@@ -75,11 +75,11 @@ export function SiteGifts({gifts=[],pix={},externalUrl,mediaUrl,preview=false}){
   });
   return <div>
     {(pix.enabled||externalLink)&&<div className="ws-gift-options">
+      {pix.enabled&&<p>Se preferir, você pode presentear o casal com um valor livre.</p>}
       <div className="ws-gift-actions">
-        {externalLink&&<a className="ws-outline" href={externalLink} target="_blank" rel="noopener noreferrer"><ExternalLink size={17}/>Lista externa</a>}
+        {externalLink&&<a className="ws-cta" href={externalLink} target="_blank" rel="noopener noreferrer"><Gift size={18}/>Acessar lista externa</a>}
         {pix.enabled&&<button className="ws-cta" onClick={()=>setPixOpen(true)}><QrCode size={18}/>Presentear com Pix</button>}
       </div>
-      {pix.enabled&&<p>Com Pix, você pode presentear o casal com um valor livre.</p>}
     </div>}
     {pix.enabled&&count>0&&<button className="ws-cta ws-cart-trigger" onClick={()=>setOpen(true)}><ShoppingBag size={16}/>Carrinho ({count})</button>}
     <div className="ws-gifts">{gifts.map((gift,index)=>{
