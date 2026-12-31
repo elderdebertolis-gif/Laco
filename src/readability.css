@@ -13,6 +13,29 @@ textarea {
   font-family: "DM Sans", sans-serif;
 }
 
+.modal .field > textarea {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  min-height: 96px;
+  padding: 11px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: #fff;
+  color: var(--ink);
+  font: 400 13px/1.5 "DM Sans", sans-serif;
+  resize: vertical;
+}
+
+.modal .field > textarea:focus {
+  border-color: var(--sage);
+  outline: 2px solid var(--sage-soft);
+}
+
+@media (max-width: 760px) {
+  .modal .field > textarea { font-size: 16px; }
+}
+
 .stat-card strong,
 .mini-stat strong,
 .budget-hero strong,
