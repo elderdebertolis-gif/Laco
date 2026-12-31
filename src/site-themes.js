@@ -8,13 +8,23 @@ export const siteThemes=[
   {id:'minimalista',label:'Minimalista',description:'Linhas limpas e modernas',accent:'#525a60',background:'#f4f3ef',text:'#272c30',font:'moderna',layout:'center'},
   {id:'terracota',label:'Terracota',description:'Tons de argila e papel',accent:'#a35e45',background:'#faeee4',text:'#533428',font:'romantica',layout:'center'},
   {id:'editorial',label:'Editorial',description:'Tipografia de revista',accent:'#76634c',background:'#f3eee5',text:'#302c26',font:'classica',layout:'split'},
+  {id:'artdeco',label:'Art Déco',description:'Leques dourados e verde profundo',image:'artdeco',light:true,accent:'#c6a46d',background:'#16332f',text:'#f8ebd4',font:'display',layout:'center'},
+  {id:'azulejo',label:'Azulejo',description:'Ornamentos azuis de inspiração portuguesa',image:'azulejo',light:true,accent:'#356a94',background:'#f3f0e5',text:'#244968',font:'garamond',layout:'center'},
+  {id:'celestial',label:'Celestial',description:'Constelações em azul-noturno',image:'celestial',light:true,accent:'#d6b67c',background:'#10162b',text:'#f4e5c6',font:'vibes',layout:'center'},
+  {id:'lavanda',label:'Lavanda',description:'Ramos botânicos delicados',image:'lavanda',light:true,accent:'#87759d',background:'#f5f0e7',text:'#493c50',font:'danca',layout:'center'},
+  {id:'soleil',label:'Soleil',description:'Sol e linhas em tons de argila',image:'soleil',light:true,accent:'#a95848',background:'#f6dbc6',text:'#623c31',font:'josefin',layout:'center'},
+  {id:'renda',label:'Renda',description:'Moldura de renda em papel marfim',image:'renda',light:true,accent:'#9b8059',background:'#f8f4e9',text:'#534432',font:'abril',layout:'center'},
 ];
 export const siteFonts=[
   ['editorial','Editorial'],['classica','Clássica'],['moderna','Moderna'],['romantica','Romântica'],
   ['serifada','Serifada delicada'],['contemporanea','Contemporânea'],['display','Display'],
+  ['vibes','Great Vibes · caligrafia'],['danca','Dancing Script · manuscrita'],['abril','Abril Fatface · marcante'],
+  ['josefin','Josefin Sans · geométrica'],['pacifico','Pacifico · cursiva'],['caveat','Caveat · escrita à mão'],
+  ['garamond','EB Garamond · clássica'],['raleway','Raleway · leve'],
 ];
 export const siteFontFamilies=Object.fromEntries(siteFonts.map(([id])=>
-  [id,'"Laco '+id+'",'+(['moderna','contemporanea'].includes(id)?'Arial,sans-serif':'Georgia,serif')]));
+  [id,'"Laco '+id+'",'+(['moderna','contemporanea','josefin','raleway'].includes(id)?'Arial,sans-serif':
+    ['vibes','danca','pacifico','caveat'].includes(id)?'cursive':'Georgia,serif')]));
 export const themeFor=id=>siteThemes.find(t=>t.id===id)||siteThemes[0];
 export const themeImage=(id,thumb=false)=>{
   const image=themeFor(id).image;
@@ -27,7 +37,7 @@ export const applyTheme=(site,id)=>{
 };
 export const sectionLabels={
   welcome:'Boas-vindas',story:'Nossa história',countdown:'Contagem regressiva',events:'O evento',gallery:'Galeria',
-  dressCode:'Traje',travel:'Hospedagem e transporte',gifts:'Lista de presentes',faq:'Perguntas frequentes',
+  dressCode:'Traje',travel:'Hospedagem e transporte',gifts:'Lista de presentes',messages:'Recados',faq:'Perguntas frequentes',
   sections:'Seções personalizadas',rsvp:'Confirmação de presença',
 };
 export const defaultSectionOrder=Object.keys(sectionLabels);

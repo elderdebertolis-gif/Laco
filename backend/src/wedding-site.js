@@ -16,13 +16,14 @@ export const validSlug=value=>typeof value==='string'&&/^[a-z0-9]+(?:-[a-z0-9]+)
 const slugify=value=>text(value,100).normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase()
   .replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'').slice(0,60).replace(/-$/,'');
 const hex=(value,fallback)=>/^#[0-9a-f]{6}$/i.test(value||'')?value:fallback;
+const pixText=value=>String(value||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toUpperCase().replace(/[^A-Z0-9 ]/g,'').trim();
 const safeUrl=value=>{
   try{const url=new URL(value);return url.protocol==='https:'?url.href:''}catch{return ''}
 };
 const validDate=value=>/^\d{4}-\d{2}-\d{2}$/.test(value||'')&&!Number.isNaN(Date.parse(value));
-const themes=['jardim','classico','praia','minimalista','terracota','noite','aquarela','campo','editorial'];
-const fonts=['editorial','classica','moderna','romantica','serifada','contemporanea','display'];
-const sectionOrder=['welcome','story','countdown','events','gallery','dressCode','travel','gifts','faq','sections','rsvp'];
+const themes=['jardim','classico','praia','minimalista','terracota','noite','aquarela','campo','editorial','artdeco','azulejo','celestial','lavanda','soleil','renda'];
+const fonts=['editorial','classica','moderna','romantica','serifada','contemporanea','display','vibes','danca','abril','josefin','pacifico','caveat','garamond','raleway'];
+const sectionOrder=['welcome','story','countdown','events','gallery','dressCode','travel','gifts','messages','faq','sections','rsvp'];
 export function defaultSite(workspace){
   const names=[workspace.firstName,workspace.secondName].filter(Boolean).map(n=>text(n,100).split(/\s+/)[0]);
   const spaceName=text(workspace.spaceName,120).replace(/^casamento(?:\s+(?:de|do|da))?\s+/i,'');
@@ -31,11 +32,12 @@ export function defaultSite(workspace){
   const base=slugify(title)||'casamento';
   return {
     slug:base+'-'+String(workspace.tenantId).slice(0,8),names:title,date:workspace.weddingDate||'',
-    useWorkspaceNames:true,useWorkspaceDate:true,theme:'jardim',font:'editorial',heroLayout:'left',
+    useWorkspaceNames:true,useWorkspaceDate:true,theme:'jardim',font:'editorial',bodyFont:'moderna',heroLayout:'left',
     accentColor:'#6e805b',backgroundColor:'#f6f3e9',textColor:'#293a2e',
     coverStyle:'theme',coverId:'',coverPosition:'center',coverAlign:'center',coverOpacity:35,coverSlideshow:false,galleryAutoplay:false,gallery:[],photoCaptions:{},sections:[],sectionOrder,
     welcome:'Criamos este espaço para compartilhar com vocês os detalhes do nosso casamento.',
-    story:'',events:[],dressCode:'',travel:'',giftsUrl:'',gifts:[],faq:[],showCountdown:true,showRsvp:true,
+    story:'',storyImageId:'',events:[],dressCode:'',travel:'',giftsUrl:'',gifts:[],
+    pix:{enabled:false,key:'',recipient:'',city:''},showMessages:false,faq:[],showCountdown:true,showRsvp:true,
   };
 }
 export function normalizeSite(input,{publishing=false}={}){
@@ -55,14 +57,19 @@ export function normalizeSite(input,{publishing=false}={}){
   const gifts=(Array.isArray(input.gifts)?input.gifts:[]).slice(0,40).map(g=>{
     const raw=g?.price,price=raw!==''&&raw!=null&&Number.isFinite(Number(raw))&&Number(raw)>=0&&Number(raw)<=10000000
       ?Math.round(Number(raw)*100)/100:'';
-    return {name:text(g?.name,120),description:text(g?.description,1000),price,url:safeUrl(g?.url),imageId:uuid(g?.imageId)?g.imageId:''};
+    return {name:text(g?.name,120),description:text(g?.description,1000),price,url:safeUrl(g?.url),imageId:uuid(g?.imageId)?g.imageId:'',
+      kind:g?.kind==='physical'?'physical':'symbolic'};
   }).filter(g=>publishing?g.name:g.name||g.description||g.price!==''||g.url||g.imageId);
   const order=Array.isArray(input.sectionOrder)?[...new Set(input.sectionOrder.filter(id=>sectionOrder.includes(id)))]:[];
   const coverStyle=['theme','photo','none'].includes(input.coverStyle)?input.coverStyle:(input.coverId?'photo':'theme');
+  const pix={enabled:input.pix?.enabled===true,key:text(input.pix?.key,77),recipient:text(input.pix?.recipient,25),city:text(input.pix?.city,15)};
+  if(publishing&&pix.enabled&&(!/^[\x21-\x7e]{1,77}$/.test(pix.key)||!pixText(pix.recipient)||!pixText(pix.city)))
+    throw fail(400,'Informe a chave Pix, o recebedor e a cidade antes de publicar.');
   return {
     slug:input.slug,names:text(input.names,150)||'Nosso casamento',date:validDate(input.date)?input.date:'',
     useWorkspaceNames:input.useWorkspaceNames!==false,useWorkspaceDate:input.useWorkspaceDate!==false,
     theme:themes.includes(input.theme)?input.theme:'jardim',font:fonts.includes(input.font)?input.font:'editorial',
+    bodyFont:fonts.includes(input.bodyFont)?input.bodyFont:'moderna',
     heroLayout:['left','center','split'].includes(input.heroLayout)?input.heroLayout:'center',
     accentColor:hex(input.accentColor,'#54745e'),backgroundColor:hex(input.backgroundColor,'#f5f2e9'),
     textColor:hex(input.textColor,'#293d34'),coverStyle,coverId:uuid(input.coverId)&&(!publishing||coverStyle==='photo')?input.coverId:'',
@@ -71,8 +78,11 @@ export function normalizeSite(input,{publishing=false}={}){
     coverOpacity:Math.max(0,Math.min(80,Number(input.coverOpacity)||0)),coverSlideshow:input.coverSlideshow===true,galleryAutoplay:input.galleryAutoplay===true,
     gallery,photoCaptions,sections,gifts,
     sectionOrder:[...order,...sectionOrder.filter(id=>!order.includes(id))],
-    welcome:text(input.welcome,1500),story:text(input.story,6000),events,dressCode:text(input.dressCode,1500),
-    travel:text(input.travel,2500),giftsUrl:safeUrl(input.giftsUrl),faq,
+    welcome:text(input.welcome,1500),story:text(input.story,6000),
+    storyImageId:input.storyImageId===undefined?(gallery[0]||''):(uuid(input.storyImageId)?input.storyImageId:''),
+    events,dressCode:text(input.dressCode,1500),
+    travel:text(input.travel,2500),giftsUrl:safeUrl(input.giftsUrl),pix:publishing&&!pix.enabled?{enabled:false}:pix,faq,
+    showMessages:input.showMessages===true,
     showCountdown:input.showCountdown!==false,showRsvp:input.showRsvp!==false,
   };
 }
@@ -81,7 +91,7 @@ export function withWorkspace(site,workspace){
   return {...site,names:site.useWorkspaceNames?defaults.names:site.names,
     date:site.useWorkspaceDate?defaults.date:site.date};
 }
-const mediaIds=site=>[...new Set([site?.coverId,...(site?.gallery||[]),...(site?.gifts||[]).map(g=>g.imageId)].filter(uuid))];
+const mediaIds=site=>[...new Set([site?.coverId,site?.storyImageId,...(site?.gallery||[]),...(site?.gifts||[]).map(g=>g.imageId)].filter(uuid))];
 function matchesImage(buffer,type){
   if(!Buffer.isBuffer(buffer))return false;
   if(type==='image/png')return buffer.length>=8&&buffer.subarray(0,8).equals(Buffer.from([137,80,78,71,13,10,26,10]));
@@ -108,7 +118,9 @@ export function createWeddingSiteRouter(db){
       db.query('SELECT slug,draft,published_at FROM public.wedding_sites WHERE tenant_id=$1',[id]),
       db.query('SELECT id,filename,created_at AS "createdAt" FROM public.wedding_site_media WHERE tenant_id=$1 ORDER BY created_at DESC',[id])]);
     const row=site.rows[0];
-    res.json({draft:row?withWorkspace({...defaultSite(ws),...row.draft,coverStyle:row.draft?.coverStyle||(row.draft?.coverId?'photo':'theme')},ws):defaultSite(ws),publishedSlug:row?.slug||null,
+    res.json({draft:row?withWorkspace({...defaultSite(ws),...row.draft,
+      storyImageId:row.draft?.storyImageId??row.draft?.gallery?.[0]??'',
+      coverStyle:row.draft?.coverStyle||(row.draft?.coverId?'photo':'theme')},ws):defaultSite(ws),publishedSlug:row?.slug||null,
       publishedAt:row?.published_at||null,media:media.rows,workspace:ws});
   }));
   router.put('/wedding-site',handle(async(req,res)=>{
@@ -135,6 +147,24 @@ export function createWeddingSiteRouter(db){
   }));
   router.post('/wedding-site/unpublish',handle(async(req,res)=>{
     await db.query('UPDATE public.wedding_sites SET slug=NULL,published=NULL,published_at=NULL WHERE tenant_id=$1',[req.authUser.tenantId]);
+    res.status(204).end();
+  }));
+  router.get('/wedding-site/messages',handle(async(req,res)=>{
+    const {rows}=await db.query(`SELECT id,author,body,status,created_at AS "createdAt" FROM public.wedding_site_messages
+      WHERE tenant_id=$1 ORDER BY CASE status WHEN 'pending' THEN 0 ELSE 1 END,created_at DESC LIMIT 200`,[req.authUser.tenantId]);
+    res.json(rows);
+  }));
+  router.patch('/wedding-site/messages/:id',handle(async(req,res)=>{
+    if(!uuid(req.params.id)||!['approved','rejected','pending'].includes(req.body?.status))throw fail(400,'Status inválido.');
+    const {rows:[row]}=await db.query(`UPDATE public.wedding_site_messages SET status=$1 WHERE tenant_id=$2 AND id=$3
+      RETURNING id,author,body,status,created_at AS "createdAt"`,[req.body.status,req.authUser.tenantId,req.params.id]);
+    if(!row)throw fail(404,'Recado não encontrado.');
+    res.json(row);
+  }));
+  router.delete('/wedding-site/messages/:id',handle(async(req,res)=>{
+    if(!uuid(req.params.id))throw fail(404,'Recado não encontrado.');
+    const result=await db.query('DELETE FROM public.wedding_site_messages WHERE tenant_id=$1 AND id=$2',[req.authUser.tenantId,req.params.id]);
+    if(!result.rowCount)throw fail(404,'Recado não encontrado.');
     res.status(204).end();
   }));
   router.post('/wedding-site/media',raw({type:['image/jpeg','image/png','image/webp'],limit:MAX_SITE_IMAGE_BYTES}),handle(async(req,res)=>{
@@ -182,6 +212,24 @@ export function createWeddingSiteRouter(db){
   router.get('/wedding-sites/:slug',handle(async(req,res)=>{
     const row=await published(req.params.slug);
     res.json(withWorkspace(row.published,row));
+  }));
+  router.get('/wedding-sites/:slug/messages',handle(async(req,res)=>{
+    const row=await published(req.params.slug);
+    if(!row.published.showMessages)throw fail(404,'Recados indisponíveis.');
+    const {rows}=await db.query(`SELECT author,body,created_at AS "createdAt" FROM public.wedding_site_messages
+      WHERE tenant_id=$1 AND status='approved' ORDER BY created_at DESC LIMIT 100`,[row.tenant_id]);
+    res.json(rows);
+  }));
+  router.post('/wedding-sites/:slug/messages',handle(async(req,res)=>{
+    const row=await published(req.params.slug);
+    if(!row.published.showMessages)throw fail(404,'Recados indisponíveis.');
+    if(typeof req.body?.author!=='string'||typeof req.body?.body!=='string'||req.body.author.length>80||req.body.body.length>1000)
+      throw fail(400,'Informe um nome de até 80 caracteres e um recado de até 1000 caracteres.');
+    const author=text(req.body.author,80),body=text(req.body.body,1000);
+    if(!author||!body)throw fail(400,'Informe seu nome e o recado.');
+    await db.query('INSERT INTO public.wedding_site_messages (id,tenant_id,author,body) VALUES ($1,$2,$3,$4)',
+      [randomUUID(),row.tenant_id,author,body]);
+    res.status(201).json({status:'pending'});
   }));
   router.get('/wedding-sites/:slug/media/:id',handle(async(req,res)=>{
     const row=await published(req.params.slug);

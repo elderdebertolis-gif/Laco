@@ -138,7 +138,7 @@ function App({onSignOut,signedInUser,onSwitchSpace}){
   const guardReadOnly=event=>{
     if(!viewAreas[view]||has(viewAreas[view]+'.write'))return;
     const button=event.target.closest('button');
-    if(button&&!button.closest('.agenda-filters,.agenda-actions,.document-download,.document-preview,.document-preview-dialog,.guest-copy-link,.task-budget-link,.decision-filters,.decision-filter-reset,.payment-filters,.payment-filter-reset,.task-action-link,.seating-interactive,.wse-tabs,.wse-preview,.wse-expanded')){
+    if(button&&!button.closest('.agenda-filters,.agenda-actions,.document-download,.document-preview,.document-preview-dialog,.guest-copy-link,.task-budget-link,.decision-filters,.decision-filter-reset,.payment-filters,.payment-filter-reset,.task-action-link,.seating-interactive,.wse-tabs,.wse-preview,.wse-expanded,.wse-library-retry')){
       event.preventDefault();event.stopPropagation();
     }
   };

@@ -6,7 +6,7 @@ import { seedChecklist } from './checklist-seed.js';
 const context = new AsyncLocalStorage();
 const legacyId = '00000000-0000-4000-8000-000000000001';
 const dataTables = ['settings','tasks','tables_plan','guests','expenses','vendors','wedding_timeline','payments','documents','decisions'];
-const scopedTables = [...dataTables,'tenant_profiles','tenant_members','tenant_invites','wedding_sites','wedding_site_media'];
+const scopedTables = [...dataTables,'tenant_profiles','tenant_members','tenant_invites','wedding_sites','wedding_site_media','wedding_site_messages'];
 const scopedIdentifier = new RegExp('(?<![\\w.])(' + scopedTables.join('|') + ')(?![\\w])','g');
 
 // Use views in the existing public schema. Managed PostgreSQL accounts may
@@ -220,6 +220,19 @@ export async function migrateTenancy(db) {
           WHERE 'settings.write'=ANY(permissions) AND NOT 'site.write'=ANY(permissions);
       `);
       await client.query("INSERT INTO public.app_migrations (id) VALUES ('wedding-site-v1')");
+    }
+    const messagesMigration=await client.query("SELECT 1 FROM public.app_migrations WHERE id='wedding-site-messages-v1'");
+    if(!messagesMigration.rowCount){
+      await client.query(`
+        CREATE TABLE IF NOT EXISTS public.wedding_site_messages (
+          id uuid PRIMARY KEY, tenant_id uuid NOT NULL REFERENCES public.tenants(id) ON DELETE CASCADE,
+          author text NOT NULL, body text NOT NULL, status text NOT NULL DEFAULT 'pending'
+            CHECK(status IN ('pending','approved','rejected')),
+          created_at timestamptz NOT NULL DEFAULT now()
+        );
+        CREATE INDEX IF NOT EXISTS wedding_site_messages_tenant_idx ON public.wedding_site_messages(tenant_id,created_at DESC);
+      `);
+      await client.query("INSERT INTO public.app_migrations (id) VALUES ('wedding-site-messages-v1')");
     }
     for (const table of scopedTables) {
       await client.query(`ALTER TABLE public.${table} ENABLE ROW LEVEL SECURITY`);

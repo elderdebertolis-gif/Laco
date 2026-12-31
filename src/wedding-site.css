@@ -149,3 +149,34 @@
 @media (prefers-reduced-motion:reduce) { .ws-cover { animation:none; } }
 
 .ws-carousel-pause { display:grid; place-items:center; border:1px solid color-mix(in srgb,var(--ws-accent) 35%,transparent); border-radius:50%; padding:6px; background:transparent; color:var(--ws-ink); }
+
+.ws-site { font-family:var(--ws-body-font,"DM Sans",Arial,sans-serif); }
+.ws-script-title :is(.ws-hero h1,.ws-section h2,.ws-count h2) { letter-spacing:normal; }
+.ws-gift-card small { color:var(--ws-accent); font-size:12px; font-weight:700; }
+.ws-cart-trigger { margin:8px 0; }
+.ws-cart-dialog { width:min(460px,calc(100vw - 28px)); max-height:90vh; overflow:auto; padding:24px; border:1px solid color-mix(in srgb,var(--ws-accent) 35%,transparent); border-radius:18px; background:var(--ws-bg); color:var(--ws-ink); font-family:var(--ws-body-font,Arial,sans-serif); }
+.ws-cart-dialog::backdrop { background:#17231dc0; }
+.ws-cart-dialog header,.ws-cart-total,.ws-cart-items>div { display:flex; justify-content:space-between; align-items:center; gap:12px; }
+.ws-cart-dialog h2,.ws-pix-panel h3,.ws-message-list h3 { font-family:var(--ws-font); font-weight:500; }
+.ws-cart-dialog header button,.ws-cart-quantity button { display:grid; place-items:center; padding:7px; border:1px solid color-mix(in srgb,var(--ws-accent) 35%,transparent); border-radius:8px; background:transparent; color:var(--ws-ink); }
+.ws-cart-items { display:grid; gap:0; margin-top:15px; }
+.ws-cart-items>div { padding:12px 0; border-bottom:1px solid color-mix(in srgb,var(--ws-accent) 25%,transparent); }
+.ws-cart-items>div>span { display:grid; }
+.ws-cart-items small,.ws-pix-panel small { opacity:.8; font-size:12px; }
+.ws-cart-quantity { display:flex; align-items:center; gap:5px; }
+.ws-cart-quantity button:disabled { opacity:.4; }
+.ws-cart-total { padding:15px 0; }
+.ws-pix-panel { display:grid; gap:10px; padding:16px; border-radius:12px; background:color-mix(in srgb,var(--ws-accent) 9%,var(--ws-bg)); }
+.ws-pix-panel img { width:190px; max-width:100%; justify-self:center; background:white; padding:5px; border-radius:8px; }
+.ws-pix-panel p,.ws-pix-panel textarea { overflow-wrap:anywhere; font-size:13px; }
+.ws-pix-panel textarea { width:100%; min-height:60px; color:var(--ws-ink); background:var(--ws-bg); border:1px solid color-mix(in srgb,var(--ws-accent) 35%,transparent); border-radius:8px; padding:8px; resize:vertical; }
+.ws-messages { background:color-mix(in srgb,var(--ws-accent) 5%,var(--ws-bg)); }
+.ws-message-form { display:grid; gap:13px; max-width:650px; margin-top:22px; }
+.ws-message-form label { display:grid; gap:5px; font-size:14px; font-weight:600; }
+.ws-message-form :is(input,textarea) { width:100%; padding:12px; border:1px solid color-mix(in srgb,var(--ws-accent) 40%,transparent); border-radius:9px; color:var(--ws-ink); background:var(--ws-bg); font:inherit; }
+.ws-message-form textarea { resize:vertical; }
+.ws-message-form button { justify-self:start; border:0; }
+.ws-message-list { margin-top:32px; }
+.ws-message-list article { display:flex; align-items:flex-start; gap:12px; max-width:650px; padding:16px 0; border-bottom:1px solid color-mix(in srgb,var(--ws-accent) 25%,transparent); }
+.ws-message-list article svg { flex:none; margin-top:3px; color:var(--ws-accent); }
+.ws-message-list article p { white-space:pre-wrap; overflow-wrap:anywhere; }

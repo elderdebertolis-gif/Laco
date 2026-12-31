@@ -53,6 +53,7 @@ const documentsDir = process.env.DOCUMENTS_DIR || '/data/documents';
 const frontendDir = process.env.FRONTEND_DIR || '';
 const apiLimiter=rateLimit({windowMs:15*60*1000,limit:600,standardHeaders:'draft-8',legacyHeaders:false,message:{error:'Muitas solicitações. Tente novamente em alguns minutos.'}});
 const rsvpLimiter=rateLimit({windowMs:15*60*1000,limit:30,standardHeaders:'draft-8',legacyHeaders:false,message:{error:'Muitas tentativas. Aguarde alguns minutos e tente novamente.'}});
+const messageLimiter=rateLimit({windowMs:15*60*1000,limit:10,standardHeaders:'draft-8',legacyHeaders:false,message:{error:'Muitos recados enviados. Tente novamente mais tarde.'}});
 const loginLimiter=rateLimit({windowMs:15*60*1000,limit:10,standardHeaders:'draft-8',legacyHeaders:false,message:{error:'Muitas tentativas de login. Aguarde alguns minutos e tente novamente.'}});
 
 async function requireAccess(req,res,next){
@@ -117,8 +118,10 @@ app.use('/api',(req,res,next)=>{
   const publicAuthSetup=req.method==='POST'&&req.path==='/auth/setup';
   const publicSignup=req.method==='POST'&&['/auth/register','/auth/accept-invite'].includes(req.path);
   const publicRsvp=/^\/rsvp\/[^/]+\/?$/.test(req.path)&&['GET','PATCH'].includes(req.method);
-  const publicSite=(req.method==='GET'&&/^\/wedding-sites\/[^/]+(?:\/media\/[^/]+)?\/?$/.test(req.path))||
+  const publicMessages=/^\/wedding-sites\/[^/]+\/messages\/?$/.test(req.path)&&['GET','POST'].includes(req.method);
+  const publicSite=publicMessages||(req.method==='GET'&&/^\/wedding-sites\/[^/]+(?:\/media\/[^/]+)?\/?$/.test(req.path))||
     (req.method==='POST'&&/^\/wedding-sites\/[^/]+\/resolve\/?$/.test(req.path));
+  if(publicMessages&&req.method==='POST')return messageLimiter(req,res,next);
   if(publicSite&&req.method==='POST')return rsvpLimiter(req,res,next);
   if(publicHealth||publicAuthStatus||publicLogin||publicAuthSetup||publicSignup||publicRsvp||publicSite)return next();
   apiLimiter(req,res,()=>requireAccess(req,res,next));

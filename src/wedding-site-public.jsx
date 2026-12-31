@@ -1,7 +1,9 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { ArrowDown, ArrowLeft, ArrowRight, CalendarDays, Clock3, Gift, Heart, MapPin, Menu, Navigation, Pause, Play, Send, X } from 'lucide-react';
+import { ArrowDown, ArrowLeft, ArrowRight, CalendarDays, Clock3, Heart, MapPin, Menu, Navigation, Pause, Play, Send, X } from 'lucide-react';
 import { apiUrl, publicApiFetch } from './api.js';
 import { RsvpPage } from './rsvp.jsx';
+import { SiteGifts } from './site-gifts.jsx';
+import { SiteMessages } from './site-messages.jsx';
 import { defaultSectionOrder, invitationToken, siteFontFamilies, themeFor, themeImage } from './site-themes.js';
 import './site-fonts.css';
 import './wedding-site.css';
@@ -120,8 +122,7 @@ function PhotoCarousel({items,onOpen,autoplay}){
         <img src={photo.url} alt=""/></button>)}</div>}
   </div>;
 }
-const money=value=>Number(value).toLocaleString('pt-BR',{style:'currency',currency:'BRL'});
-export function WeddingSiteView({site,mediaUrl,preview=false}){
+export function WeddingSiteView({site,mediaUrl,preview=false,messages=[]}){
   const [menu,setMenu]=useState(false),[dockMenu,setDockMenu]=useState(false),[lightbox,setLightbox]=useState(null);
   const theme=themeFor(site.theme);
   const coverStyle=site.coverStyle||(site.coverId?'photo':'theme');
@@ -130,12 +131,15 @@ export function WeddingSiteView({site,mediaUrl,preview=false}){
   const split=site.heroLayout==='split'&&Boolean(cover);
   const photoOverlay=Boolean(cover&&!light&&!split);
   const gallery=(site.gallery||[]).map(id=>({id,url:mediaUrl(id),caption:site.photoCaptions?.[id]||''})).filter(item=>item.url);
+  const storyPhoto=site.storyImageId===undefined?gallery[0]?.url:(site.storyImageId?mediaUrl(site.storyImageId):'');
   const slides=cover?[cover,...(site.coverSlideshow&&coverStyle==='photo'?gallery.map(g=>g.url).filter(url=>url!==cover):[])]:[];
   const gifts=(site.gifts||[]).filter(g=>g.name);
   const nav=[site.story&&['historia','Nossa história'],site.events?.length>0&&['evento','O evento'],
-    gallery.length>0&&['fotos','Fotos'],(gifts.length>0||https(site.giftsUrl))&&['presentes','Presentes'],site.showRsvp&&['confirmacao','RSVP']].filter(Boolean);
+    gallery.length>0&&['fotos','Fotos'],(gifts.length>0||https(site.giftsUrl))&&['presentes','Presentes'],
+    site.showMessages&&['recados','Recados'],site.showRsvp&&['confirmacao','RSVP']].filter(Boolean);
   const style={'--ws-accent':site.accentColor,'--ws-on-accent':onAccent(site.accentColor),'--ws-bg':site.backgroundColor,
-    '--ws-ink':site.textColor,'--ws-font':siteFontFamilies[site.font]||siteFontFamilies.editorial};
+    '--ws-ink':site.textColor,'--ws-font':siteFontFamilies[site.font]||siteFontFamilies.editorial,
+    '--ws-body-font':siteFontFamilies[site.bodyFont]||siteFontFamilies.moderna};
   const previewNavigation=event=>{
     const link=event.target.closest('a[href^="#"]');
     if(!link)return;
@@ -151,7 +155,7 @@ export function WeddingSiteView({site,mediaUrl,preview=false}){
       <div className="ws-inner ws-welcome-grid"><div><p className="ws-kicker">UMA CELEBRAÇÃO ESPECIAL</p><h2>Sejam bem-vindos</h2></div>
         <p className="ws-prose">{site.welcome}</p></div></section>,
     story:site.story&&<section className="ws-section ws-story" id="historia"><div className="ws-inner ws-story-grid">
-      <div className="ws-story-art">{gallery[0]?<img src={gallery[0].url} alt={gallery[0].caption||'Foto do casal'}/>:
+      <div className="ws-story-art">{storyPhoto?<img src={storyPhoto} alt="Foto de Nossa história"/>:
         <div className="ws-story-monogram"><Heart size={23}/><span>{site.names}</span></div>}</div>
       <div><p className="ws-kicker">SOBRE NÓS</p><h2>Nossa história</h2><p className="ws-prose">{site.story}</p></div>
     </div></section>,
@@ -175,16 +179,9 @@ export function WeddingSiteView({site,mediaUrl,preview=false}){
       <p className="ws-kicker">PARA OS CONVIDADOS</p><h2>Hospedagem e transporte</h2><p className="ws-prose">{site.travel}</p></div></section>,
     gifts:(gifts.length>0||https(site.giftsUrl))&&<section className="ws-section ws-detail" id="presentes"><div className="ws-inner">
       <p className="ws-kicker">CARINHO</p><h2>Lista de presentes</h2>
-      {gifts.length>0&&<div className="ws-gifts">{gifts.map((gift,i)=>{
-        const image=gift.imageId&&mediaUrl(gift.imageId),link=https(gift.url);
-        return <article className="ws-gift-card" key={i}>
-          {image?<img src={image} alt={gift.name} loading="lazy"/>:<div className="ws-gift-placeholder"><Gift size={32}/></div>}
-          <div><h3>{gift.name}</h3>{gift.description&&<p>{gift.description}</p>}
-            {gift.price!==''&&gift.price!=null&&<strong>{money(gift.price)}</strong>}
-            {link&&<a className="ws-outline" href={link} target="_blank" rel="noopener noreferrer"><Gift size={15}/>Ver presente</a>}</div>
-        </article>;
-      })}</div>}
-      {https(site.giftsUrl)&&<a className="ws-cta ws-external-gifts" href={https(site.giftsUrl)} target="_blank" rel="noopener noreferrer"><Gift size={17}/>Acessar lista externa</a>}</div></section>,
+      <SiteGifts gifts={gifts} pix={site.pix||{}} externalUrl={site.giftsUrl} mediaUrl={mediaUrl} preview={preview}/>
+      </div></section>,
+    messages:site.showMessages&&<SiteMessages slug={site.slug} preview={preview} messages={messages}/>,
     faq:site.faq?.length>0&&<section className="ws-section" id="duvidas"><div className="ws-inner">
       <p className="ws-kicker">INFORMAÇÕES</p><h2>Perguntas frequentes</h2>
       {site.faq.map((item,i)=><details className="ws-faq" key={i}><summary>{item.question}</summary><p>{item.answer}</p></details>)}</div></section>,
@@ -195,7 +192,7 @@ export function WeddingSiteView({site,mediaUrl,preview=false}){
       <p>Recebeu seu convite? Use o link ou código individual para responder.</p><RsvpAccess site={site} preview={preview}/></div></section>,
   };
   const order=[...new Set([...(site.sectionOrder||[]),...defaultSectionOrder])];
-  return <div className={'ws-site ws-theme-'+site.theme+(preview?' ws-preview-site':'')} style={style} onClick={previewNavigation}>
+  return <div className={'ws-site ws-theme-'+site.theme+(['vibes','danca','pacifico','caveat'].includes(site.font)?' ws-script-title':'')+(preview?' ws-preview-site':'')} style={style} onClick={previewNavigation}>
     <div className={'ws-stage '+(photoOverlay?'ws-stage-photo ':'')+(light?'ws-stage-light ':'')+(split?'ws-stage-split':'')}>
       <nav className="ws-nav" aria-label="Navegação do casamento">
         <a href="#inicio" className="ws-monogram"><span><Heart size={17}/></span>{site.names}</a>

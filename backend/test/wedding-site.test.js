@@ -21,13 +21,24 @@ test('configuração inicial usa o espaço e limita campos públicos',()=>{
   assert.equal(custom.theme,'aquarela');assert.equal(custom.font,'romantica');
   assert.equal(custom.coverStyle,'none');assert.equal(custom.coverAlign,'right');
   assert.deepEqual(custom.sectionOrder.slice(0,2),['gallery','story']);
-  assert.equal(new Set(custom.sectionOrder).size,11);
+  assert.equal(new Set(custom.sectionOrder).size,12);
   const gifts=normalizeSite({...site,coverSlideshow:true,gifts:[
     {name:'Cafeteira',price:'199.90',url:'https://example.com/item'},
     {name:'Sem link',price:-2,url:'javascript:alert(1)'},{description:'Rascunho'}
   ]},{publishing:true});
   assert.equal(gifts.coverSlideshow,true);assert.equal(gifts.gifts.length,2);
   assert.equal(gifts.gifts[0].price,199.9);assert.equal(gifts.gifts[1].price,'');assert.equal(gifts.gifts[1].url,'');
+  const photoId=randomUUID();
+  assert.equal(normalizeSite({...site,gallery:[photoId],storyImageId:undefined}).storyImageId,photoId);
+  assert.equal(normalizeSite({...site,gallery:[photoId],storyImageId:''}).storyImageId,'');
+  const newStyle=normalizeSite({...site,theme:'celestial',font:'vibes',bodyFont:'raleway',
+    showMessages:true,pix:{enabled:true,key:'ana@example.com',recipient:'Ana Silva',city:'São Paulo'},
+    gifts:[{name:'Viagem',kind:'symbolic',price:100}]},{publishing:true});
+  assert.equal(newStyle.theme,'celestial');assert.equal(newStyle.bodyFont,'raleway');
+  assert.equal(newStyle.gifts[0].kind,'symbolic');assert.equal(newStyle.showMessages,true);
+  assert.throws(()=>normalizeSite({...site,pix:{enabled:true,key:'',recipient:'Ana',city:'São Paulo'}},{publishing:true}));
+  assert.throws(()=>normalizeSite({...site,pix:{enabled:true,key:'abc',recipient:'Ana',city:'🎉'}},{publishing:true}));
+  assert.deepEqual(normalizeSite({...site,pix:{enabled:false,key:'segredo'}},{publishing:true}).pix,{enabled:false});
 });
 
 test('rascunho, publicação, mídia e RSVP isolados por espaço',{skip:process.env.ALLOW_LOCAL_TENANCY_TESTS!=='true'},async()=>{
@@ -54,6 +65,9 @@ test('rascunho, publicação, mídia e RSVP isolados por espaço',{skip:process.
   assert.equal((await call('/wedding-site/media/'+media.data.id,'GET',undefined,b)).status,404);
   const giftMedia=await call('/wedding-site/media','POST',png,a,{'Content-Type':'image/png','X-File-Name':'presente.png'});
   assert.equal(giftMedia.status,201);
+  const storyMedia=await call('/wedding-site/media','POST',png,a,{'Content-Type':'image/png','X-File-Name':'historia.png'});
+  assert.equal(storyMedia.status,201);
+  assert.equal((await call('/wedding-site','PUT',{...other.draft,storyImageId:storyMedia.data.id},b)).status,400);
   const large=await sharp(randomBytes(1600*1600*3),{raw:{width:1600,height:1600,channels:3}}).png().toBuffer();
   assert.ok(large.length>5*1024*1024);
   const largeUpload=await call('/wedding-site/media','POST',large,a,{'Content-Type':'image/png','X-File-Name':'grande.png'});
@@ -64,8 +78,10 @@ test('rascunho, publicação, mídia e RSVP isolados por espaço',{skip:process.
   assert.equal((await call('/wedding-site/media','POST',Buffer.alloc(20*1024*1024+1),a,{'Content-Type':'image/png'})).status,413);
   assert.equal((await call('/wedding-site','PUT',{...other.draft,gifts:[{name:'Outro',imageId:giftMedia.data.id}]},b)).status,400);
   assert.equal((await call('/wedding-site','PUT',{...other.draft,coverId:media.data.id},b)).status,400);
-  const draft={...initial.draft,coverStyle:'photo',coverId:media.data.id,coverSlideshow:true,gallery:[media.data.id],
-    gifts:[{name:'Cafeteira',price:199.9,imageId:giftMedia.data.id,url:'https://example.com/item'}],story:'Nossa história'};
+  const draft={...initial.draft,coverStyle:'photo',coverId:media.data.id,coverSlideshow:true,gallery:[media.data.id],storyImageId:storyMedia.data.id,
+    gifts:[{name:'Cafeteira',kind:'symbolic',price:199.9,imageId:giftMedia.data.id,url:'https://example.com/item'}],
+    theme:'celestial',font:'vibes',bodyFont:'raleway',showMessages:true,
+    pix:{enabled:true,key:'ana@example.com',recipient:'Ana Silva',city:'São Paulo'},story:'Nossa história'};
   assert.equal((await call('/wedding-site','PUT',draft,a)).status,200);
   assert.equal((await call('/wedding-sites/'+slug+'/media/'+media.data.id)).status,404);
   assert.equal((await call('/wedding-site/publish','POST',{},a)).status,200);
@@ -74,7 +90,26 @@ test('rascunho, publicação, mídia e RSVP isolados por espaço',{skip:process.
   assert.equal(publicSite.data.tenant_id,undefined);assert.equal(publicSite.data.guests,undefined);
   assert.equal((await call('/wedding-sites/'+slug+'/media/'+media.data.id)).status,200);
   assert.equal(publicSite.data.gifts[0].name,'Cafeteira');
+  assert.equal(publicSite.data.pix.key,'ana@example.com');assert.equal(publicSite.data.bodyFont,'raleway');
+  const messagesPath='/wedding-sites/'+slug+'/messages';
+  assert.deepEqual((await call(messagesPath)).data,[]);
+  assert.equal((await call(messagesPath,'POST',{author:'',body:'Olá'})).status,400);
+  assert.equal((await call(messagesPath,'POST',{author:'Bia',body:'Felicidades!'})).status,201);
+  assert.deepEqual((await call(messagesPath)).data,[]);
+  const messages=(await call('/wedding-site/messages','GET',undefined,a)).data;
+  assert.equal(messages.length,1);assert.equal(messages[0].status,'pending');
+  const messagePath='/wedding-site/messages/'+messages[0].id;
+  assert.equal((await call(messagePath,'PATCH',{status:'approved'},b)).status,404);
+  assert.equal((await call(messagePath,'PATCH',{status:'approved'},a)).status,200);
+  const approved=(await call(messagesPath)).data;
+  assert.equal(approved.length,1);assert.equal(approved[0].body,'Felicidades!');assert.equal(approved[0].id,undefined);
+  assert.equal((await call(messagePath,'PATCH',{status:'rejected'},a)).status,200);
+  assert.deepEqual((await call(messagesPath)).data,[]);
+  assert.equal((await call(messagePath,'DELETE',undefined,b)).status,404);
+  assert.equal((await call(messagePath,'DELETE',undefined,a)).status,204);
   assert.equal((await call('/wedding-sites/'+slug+'/media/'+giftMedia.data.id)).status,200);
+  assert.equal((await call('/wedding-sites/'+slug+'/media/'+storyMedia.data.id)).status,200);
+  assert.equal((await call('/wedding-site/media/'+storyMedia.data.id,'DELETE',undefined,a)).status,409);
   assert.equal((await call('/wedding-site/media/'+giftMedia.data.id,'DELETE',undefined,a)).status,409);
   assert.equal((await call('/wedding-site/media/'+media.data.id,'DELETE',undefined,a)).status,409);
   await call('/wedding-site','PUT',{...draft,story:'Rascunho novo'},a);
@@ -87,5 +122,6 @@ test('rascunho, publicação, mídia e RSVP isolados por espaço',{skip:process.
   assert.equal((await call('/wedding-sites/'+slug+'/resolve','POST',{token:foreign.data.rsvpToken})).status,404);
   assert.equal((await call('/wedding-site/unpublish','POST',{},a)).status,204);
   assert.equal((await call('/wedding-sites/'+slug)).status,404);
+  assert.equal((await call(messagesPath)).status,404);
   assert.equal((await call('/wedding-site','GET',undefined,a)).data.draft.story,'Rascunho novo');
 });

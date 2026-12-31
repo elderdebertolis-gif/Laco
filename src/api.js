@@ -57,6 +57,40 @@ export async function authenticatedFetch(path, options = {}) {
   return response;
 }
 
+export function authenticatedUpload(path, file, { onProgress, onTransferred, signal } = {}) {
+  const token = getSessionToken();
+  if (!token) return Promise.reject(new Error('Entre novamente para continuar.'));
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    const abort = () => xhr.abort();
+    const finish = () => signal?.removeEventListener('abort', abort);
+    xhr.open('POST', apiUrl(path));
+    xhr.setRequestHeader('Authorization', 'Bearer ' + token);
+    xhr.setRequestHeader('Content-Type', file.type);
+    xhr.setRequestHeader('X-File-Name', encodeURIComponent(file.name));
+    xhr.upload.onprogress = event => {
+      if (event.lengthComputable) onProgress?.(event.loaded, event.total);
+    };
+    xhr.upload.onload = () => onTransferred?.();
+    xhr.onload = () => {
+      finish();
+      if (xhr.status === 401) {
+        clearSession();
+        window.dispatchEvent(new Event('laco:auth-expired'));
+      }
+      let result = {};
+      try { result = JSON.parse(xhr.responseText); } catch {}
+      if (xhr.status >= 200 && xhr.status < 300) resolve(result);
+      else reject(new Error(result.error || 'Falha ao enviar foto.'));
+    };
+    xhr.onerror = () => { finish(); reject(new Error('Falha de conexão ao enviar a foto.')); };
+    xhr.onabort = () => { finish(); reject(new Error('Envio interrompido.')); };
+    if (signal?.aborted) { reject(new Error('Envio interrompido.')); return; }
+    signal?.addEventListener('abort', abort, { once: true });
+    xhr.send(file);
+  });
+}
+
 export async function signOut() {
   try {
     if (getSessionToken()) await authenticatedFetch('/auth/logout', { method: 'POST' });
