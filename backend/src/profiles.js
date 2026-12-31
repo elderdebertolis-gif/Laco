@@ -15,7 +15,11 @@ export const DEFAULT_PROFILES = [
   {id:'admin',name:'Administrador',description:'Acesso completo e gestão de contas.',permissions:[...allowed]},
   {id:'organizer',name:'Organizador',description:'Consulta e edita o planejamento.',permissions:[...allRead,...allWrite]},
   {id:'viewer',name:'Visualizador',description:'Consulta o planejamento sem editar.',permissions:allRead},
+  {id:'couple',name:'Noivos',description:'Acesso ao planejamento e à gestão de organizadores.',permissions:[...allowed]},
+  {id:'staff',name:'Staff / organização',description:'Acesso ao planejamento do casamento.',permissions:[...allRead,...allWrite]},
 ];
+
+export const ORGANIZER_TYPES = new Set(['couple','staff']);
 
 export function validatePermissions(value){
   if(!Array.isArray(value)||value.some(permission=>!allowed.has(permission)))throw new Error('Selecione permissões válidas.');

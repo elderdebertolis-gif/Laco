@@ -1,6 +1,5 @@
-import React, { useEffect, useState } from 'react';
-import { CalendarClock, Check, CheckCircle2, Circle, Clock3, Download, FileText, MapPin, Paperclip, Plus, Trash2, Upload, Users, Wallet, X } from 'lucide-react';
-import { publicApiFetch } from './api.js';
+import React from 'react';
+import { Clock3, MapPin, Paperclip, Plus, Trash2, Users } from 'lucide-react';
 
 const today = () => new Date().toISOString().slice(0,10);
 const money = value => Number(value || 0).toLocaleString('pt-BR',{style:'currency',currency:'BRL',maximumFractionDigits:2});
@@ -16,10 +15,3 @@ export function TimelinePage({events=[],vendors=[],onAdd,onEdit,onDelete}){
 export { DocumentsPage } from './documents.jsx';
 
 export { DecisionsPage } from './decisions.jsx';
-
-export function RsvpPage({token}){
-  const [guest,setGuest]=useState(null);const [answer,setAnswer]=useState('');const [diet,setDiet]=useState('');const [accessibility,setAccessibility]=useState('');const [plusOneName,setPlusOneName]=useState('');const [message,setMessage]=useState('');const [saving,setSaving]=useState(false);
-  useEffect(()=>{publicApiFetch(`/rsvp/${encodeURIComponent(token)}`).then(async response=>{if(!response.ok)throw new Error('Este convite não foi encontrado.');return response.json()}).then(row=>{setGuest(row);setAnswer(row.status==='pending'?'':row.status);setDiet(row.diet==='—'?'':row.diet);setAccessibility(row.accessibility||'');setPlusOneName(row.plusOneName||'')}).catch(error=>setMessage(error.message))},[token]);
-  const submit=async e=>{e.preventDefault();setSaving(true);setMessage('');try{const response=await publicApiFetch(`/rsvp/${encodeURIComponent(token)}`,{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({status:answer,diet:diet||'—',accessibility,plusOneName})});const payload=await response.json();if(!response.ok)throw new Error(payload.error||'Não foi possível salvar a resposta.');setGuest({...guest,...payload,diet,accessibility,plusOneName});setMessage('Resposta salva. Obrigado!')}catch(error){setMessage(error.message)}finally{setSaving(false)}};
-  return <main className="rsvp-page"><div className="rsvp-card"><div className="rsvp-brand">laço <i>✦</i></div><p className="eyebrow">UM CONVITE ESPECIAL</p>{guest?<><h1>{guest.coupleName||'Nosso casamento'}</h1>{guest.weddingDate&&<p className="rsvp-date">{formatDate(guest.weddingDate)}</p>}<p className="rsvp-greeting">Olá, <strong>{guest.name}</strong>! Vocês poderão celebrar com a gente?</p>{guest.rsvpDeadline&&<small className="rsvp-deadline">Se possível, responda até {formatDate(guest.rsvpDeadline)}.</small>}<form onSubmit={submit}><div className="rsvp-answer"><button type="button" className={answer==='confirmed'?'selected':''} onClick={()=>setAnswer('confirmed')}><CheckCircle2 size={18}/>Sim, estarei lá</button><button type="button" className={answer==='declined'?'selected':''} onClick={()=>setAnswer('declined')}><X size={18}/>Não poderei ir</button></div>{answer==='confirmed'&&<><label className="field"><span>Nome do acompanhante (se houver)</span><input value={plusOneName} onChange={e=>setPlusOneName(e.target.value)} placeholder="Nome completo"/></label><label className="field"><span>Restrição alimentar</span><input value={diet} onChange={e=>setDiet(e.target.value)} placeholder="Opcional"/></label><label className="field"><span>Acessibilidade ou observações</span><textarea rows="2" value={accessibility} onChange={e=>setAccessibility(e.target.value)} placeholder="Opcional"/></label></>}<button className="primary" disabled={!answer||saving}>{saving?'Salvando…':'Enviar resposta'}</button></form>{message&&<p className={`rsvp-message ${message==='Resposta salva. Obrigado!'?'success':''}`}>{message}</p>}</>:<p className="rsvp-message">{message||'Carregando convite…'}</p>}</div></main>;
-}

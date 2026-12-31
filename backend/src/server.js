@@ -11,6 +11,8 @@ import { DEFAULT_WEDDING_TASKS, checklistDueDate } from './wedding-checklist.js'
 import { createUser, DUMMY_PASSWORD_HASH, hashPassword, hashSessionToken, normalizeEmail, validateAccount, verifyPassword } from './auth.js';
 import { can, DEFAULT_PROFILES } from './profiles.js';
 import { createAccessRouter } from './access-routes.js';
+import { createGuestRouter, saveRsvp } from './guest-routes.js';
+import { seatCouple } from './seating.js';
 import { createTenant, migrateTenancy, tenantPool, withTenant } from './tenancy.js';
 import { ensureChecklist } from './checklist-seed.js';
 
@@ -57,18 +59,19 @@ async function requireAccess(req,res,next){
   if(!token)return res.status(401).json({error:'Entre para acessar este espaço.'});
   try{
     const tokenHash=hashSessionToken(token);
-    const {rows}=await db.query(`SELECT u.id,u.email,u.display_name AS name,m.role,p.name AS "profileName",p.permissions,s.token_hash AS "tokenHash",
+    const {rows}=await db.query(`SELECT u.id,u.email,u.display_name AS name,m.role,m.organizer_type AS "organizerType",p.name AS "profileName",p.permissions,s.token_hash AS "tokenHash",
       s.tenant_id AS "tenantId",t.name AS "tenantName"
       FROM app_sessions s JOIN app_users u ON u.id=s.user_id
       JOIN tenant_members m ON m.user_id=u.id AND m.tenant_id=s.tenant_id AND m.active
       JOIN tenant_profiles p ON p.id=m.role AND p.tenant_id=m.tenant_id JOIN tenants t ON t.id=m.tenant_id
       WHERE s.token_hash=$1 AND s.expires_at>now() AND u.is_active=true`,[tokenHash]);
     if(!rows.length)return res.status(401).json({error:'Sua sessão expirou. Entre novamente.'});
-    req.authUser={id:rows[0].id,email:rows[0].email,name:rows[0].name,role:rows[0].role,profileName:rows[0].profileName,permissions:rows[0].permissions,tenantId:rows[0].tenantId,tenantName:rows[0].tenantName};
+    req.authUser={id:rows[0].id,email:rows[0].email,name:rows[0].name,role:rows[0].role,organizerType:rows[0].organizerType,profileName:rows[0].profileName,permissions:rows[0].permissions,tenantId:rows[0].tenantId,tenantName:rows[0].tenantName};
     req.authSessionHash=rows[0].tokenHash;
-    const area={tasks:'tasks',guests:'guests',vendors:'finance',expenses:'finance',payments:'finance','payment-plans':'finance',tables:'tables',timeline:'timeline',decisions:'decisions',documents:'documents'}[req.path.split('/')[1]];
+    const area={tasks:'tasks',guests:'guests',vendors:'finance',expenses:'finance',payments:'finance','payment-plans':'finance',tables:'tables','couple-seating':'tables',timeline:'timeline',decisions:'decisions',documents:'documents'}[req.path.split('/')[1]];
     if(area&&!can(req.authUser,`${area}.${req.method==='GET'?'read':'write'}`))return res.status(403).json({error:'Seu perfil não tem permissão para esta operação.'});
-    if(req.path==='/settings'&&req.method==='PATCH'){
+    if(/^\/space\/?$/.test(req.path)&&!can(req.authUser,'settings.write'))return res.status(403).json({error:'Você não pode editar o espaço.'});
+    if(/^\/settings\/?$/.test(req.path)&&req.method==='PATCH'){
       const body=req.body||{};
       if((body.budget!==undefined&&!can(req.authUser,'finance.write'))||
         ((body.weddingDate!==undefined||body.coupleName!==undefined)&&!can(req.authUser,'settings.write')))
@@ -86,7 +89,7 @@ function isLoopbackHost(hostname){
 }
 
 async function createSession(user, requestedTenant){
-  const {rows:spaces}=await db.query(`SELECT t.id,t.name,m.role,p.name AS "profileName",p.permissions
+  const {rows:spaces}=await db.query(`SELECT t.id,t.name,m.role,m.organizer_type AS "organizerType",p.name AS "profileName",p.permissions
     FROM tenant_members m JOIN tenants t ON t.id=m.tenant_id
     JOIN tenant_profiles p ON p.tenant_id=m.tenant_id AND p.id=m.role
     WHERE m.user_id=$1 AND m.active ORDER BY m.created_at,t.id`,[user.id]);
@@ -97,11 +100,11 @@ async function createSession(user, requestedTenant){
   const expiresAt=new Date(Date.now()+days*24*60*60*1000);
   await db.query('DELETE FROM app_sessions WHERE expires_at<=now()');
   await db.query('INSERT INTO app_sessions (token_hash,user_id,tenant_id,expires_at) VALUES ($1,$2,$3,$4)',[hashSessionToken(token),user.id,space.id,expiresAt]);
-  return {token,expiresAt:expiresAt.toISOString(),user:{id:user.id,email:user.email,name:user.name,role:space.role,profileName:space.profileName,permissions:space.permissions,tenantId:space.id,tenantName:space.name,spaces:spaces.map(({id,name})=>({id,name}))}};
+  return {token,expiresAt:expiresAt.toISOString(),user:{id:user.id,email:user.email,name:user.name,role:space.role,organizerType:space.organizerType,profileName:space.profileName,permissions:space.permissions,tenantId:space.id,tenantName:space.name,spaces:spaces.map(({id,name})=>({id,name}))}};
 }
 
 function requireAdmin(req,res,next){
-  if(!can(req.authUser,'access.manage'))return res.status(403).json({error:'Seu perfil não pode gerenciar usuários e perfis.'});
+  if(!can(req.authUser,'access.manage'))return res.status(403).json({error:'Você não pode gerenciar organizadores.'});
   next();
 }
 
@@ -324,7 +327,7 @@ async function initialize() {
 
 const resources = {
   tasks: { table: 'tasks', fields: { title: 'title', category: 'category', date: 'due_date', done: 'done', phase: 'timeline_group', essential: 'is_essential', providerCategory: 'provider_category', vendorId: 'vendor_id', assignedTo: 'assigned_to', notes: 'notes' }, columns: 'id,title,category,due_date AS date,done,timeline_group AS phase,is_essential AS essential,provider_category AS "providerCategory",vendor_id AS "vendorId",assigned_to AS "assignedTo",notes,action_key AS "actionKey"' },
-  guests: { table: 'guests', fields: { name: 'name', group: 'group_name', status: 'status', diet: 'diet', tableId: 'table_id', phone: 'phone', accessibility: 'accessibility', plusOneName: 'plus_one_name', rsvpDeadline: 'rsvp_deadline', rsvpToken: 'rsvp_token' }, columns: 'id,name,group_name AS "group",status,diet,table_id AS "tableId",phone,accessibility,plus_one_name AS "plusOneName",rsvp_deadline::text AS "rsvpDeadline",rsvp_token AS "rsvpToken"' },
+  guests: { table: 'guests', columns: 'id,name,group_name AS "group",status,diet,table_id AS "tableId",phone,accessibility,guest_type AS "guestType",age,buffet_included AS "buffetIncluded",is_godparent AS "isGodparent",invitation_group AS "invitationGroup",rsvp_deadline::text AS "rsvpDeadline",rsvp_token AS "rsvpToken"' },
   expenses: { table: 'expenses', fields: { name: 'name', category: 'category', amount: 'amount', paid: 'paid' }, columns: 'id,name,category,amount,paid' },
   vendors: { table: 'vendors', fields: { name: 'name', category: 'category', contact: 'contact', status: 'status', contractAmount: 'contract_amount', paidAmount: 'paid_amount', paymentMethod: 'payment_method', paymentNotes: 'payment_notes', pixKey: 'pix_key', installmentCount: 'installment_count', firstPaymentDate: 'first_payment_date' }, columns: 'id,name,category,contact,status,contract_amount AS "contractAmount",paid_amount AS "paidAmount",payment_method AS "paymentMethod",payment_notes AS "paymentNotes",pix_key AS "pixKey",installment_count AS "installmentCount",first_payment_date::text AS "firstPaymentDate"' },
   tables: { table: 'tables_plan', fields: { name: 'name', seats: 'seats' }, columns: 'id,name,seats' },
@@ -419,8 +422,8 @@ app.post('/api/auth/accept-invite',loginLimiter,async(req,res,next)=>{
       user=await createUser(client,invite.email,password,{name,role:'organizer'});
     }
     tenantId=invite.tenant_id;
-    const added=await client.query(`INSERT INTO tenant_members (tenant_id,user_id,role) VALUES ($1,$2,$3)
-      ON CONFLICT (tenant_id,user_id) DO NOTHING RETURNING user_id`,[tenantId,user.id,invite.role]);
+    const added=await client.query(`INSERT INTO tenant_members (tenant_id,user_id,role,organizer_type) VALUES ($1,$2,$3,$4)
+      ON CONFLICT (tenant_id,user_id) DO NOTHING RETURNING user_id`,[tenantId,user.id,invite.role,invite.organizer_type]);
     if(!added.rowCount){await client.query('ROLLBACK');return res.status(409).json({error:'Esta conta já pertence ao espaço.'})}
     await client.query('DELETE FROM tenant_invites WHERE id=$1',[invite.id]);
     await client.query('COMMIT');
@@ -474,7 +477,10 @@ app.use('/api',createAccessRouter(pool,requireAdmin));
 app.get('/api/bootstrap', async (_req,res,next) => {
   try {
     const [settings,tasks,guests,expenses,vendors,tables,timeline,payments,documents,decisions] = await Promise.all([
-      pool.query(`SELECT wedding_date::text AS "weddingDate",budget,couple_name AS "coupleName" FROM settings WHERE id=1`),
+      pool.query(`SELECT wedding_date::text AS "weddingDate",budget,couple_name AS "coupleName",
+        first_partner_name AS "firstName",second_partner_name AS "secondName",
+        first_partner_table_id AS "firstTableId",second_partner_table_id AS "secondTableId"
+        FROM settings WHERE id=1`),
       pool.query(`SELECT ${resources.tasks.columns} FROM tasks ORDER BY position NULLS LAST,due_date,id`),
       pool.query(`SELECT ${resources.guests.columns} FROM guests ORDER BY name`),
       pool.query(`SELECT ${resources.expenses.columns} FROM expenses ORDER BY id DESC`),
@@ -489,6 +495,10 @@ app.get('/api/bootstrap', async (_req,res,next) => {
     res.json({
       settings:{...(allowed('settings')?{weddingDate:settings.rows[0]?.weddingDate,coupleName:settings.rows[0]?.coupleName}:{}),
         ...(allowed('finance')?{budget:settings.rows[0]?.budget}:{})},
+      couple:allowed('tables')||allowed('settings')?{
+        firstName:settings.rows[0]?.firstName||'',secondName:settings.rows[0]?.secondName||'',
+        ...(allowed('tables')?{firstTableId:settings.rows[0]?.firstTableId,secondTableId:settings.rows[0]?.secondTableId}:{})
+      }:{},
       tasks:allowed('tasks')?tasks.rows:[], guests:allowed('guests')?guests.rows:[],
       expenses:allowed('finance')?expenses.rows:[], vendors:allowed('finance')?vendors.rows:[],
       tables:allowed('tables')?tables.rows:[],
@@ -497,6 +507,44 @@ app.get('/api/bootstrap', async (_req,res,next) => {
       decisions:allowed('decisions')?decisions.rows:[],
     });
   } catch (error) { next(error); }
+});
+
+app.patch('/api/space',async(req,res,next)=>{
+  const spaceName=String(req.body?.spaceName||'').trim();
+  const firstName=String(req.body?.firstName||'').trim(),secondName=String(req.body?.secondName||'').trim();
+  if(!spaceName||spaceName.length>120||firstName.length>100||secondName.length>100)
+    return res.status(400).json({error:'Informe o nome do espaço (até 120 caracteres) e nomes de até 100 caracteres.'});
+  const client=await pool.connect();
+  try{
+    await client.query('BEGIN');
+    await client.query('UPDATE public.tenants SET name=$1 WHERE id=$2',[spaceName,req.authUser.tenantId]);
+    await client.query(`UPDATE settings SET first_partner_name=$1,second_partner_name=$2,
+      first_partner_table_id=CASE WHEN $1='' THEN NULL ELSE first_partner_table_id END,
+      second_partner_table_id=CASE WHEN $2='' THEN NULL ELSE second_partner_table_id END,
+      couple_name=CASE WHEN $3<>'' THEN $3
+        WHEN first_partner_name<>'' OR second_partner_name<>'' THEN $4 ELSE couple_name END WHERE id=1`,
+    [firstName,secondName,[firstName,secondName].filter(Boolean).join(' e '),spaceName]);
+    await client.query('COMMIT');
+    res.json({spaceName,firstName,secondName});
+  }catch(error){await client.query('ROLLBACK').catch(()=>{});next(error)}
+  finally{client.release()}
+});
+
+app.patch('/api/couple-seating/:slot',async(req,res,next)=>{
+  const id=req.body?.tableId;
+  if(!['first','second','group'].includes(req.params.slot)||!(id===null||(typeof id==='number'&&Number.isSafeInteger(id)&&id>0)))
+    return res.status(400).json({error:'Assento inválido.'});
+  const client=await pool.connect();
+  try{
+    await client.query('BEGIN');
+    await seatCouple(client,id);
+    await client.query('COMMIT');
+    res.status(204).end();
+  }catch(error){
+    await client.query('ROLLBACK').catch(()=>{});
+    if(error.httpStatus)return res.status(error.httpStatus).json({error:error.message});
+    next(error);
+  }finally{client.release()}
 });
 
 app.patch('/api/settings', async (req,res,next) => {
@@ -634,19 +682,28 @@ async function withRsvpTenant(req,res,next){
 }
 app.get('/api/rsvp/:token',rsvpLimiter,withRsvpTenant,async(req,res,next)=>{
   try{
-    const {rows}=await pool.query(`SELECT g.name,g.status,g.diet,g.accessibility,g.plus_one_name AS "plusOneName",g.rsvp_deadline::text AS "rsvpDeadline",s.couple_name AS "coupleName",s.wedding_date::text AS "weddingDate" FROM guests g CROSS JOIN settings s WHERE g.rsvp_token=$1 AND s.id=1`,[req.params.token]);
+    const {rows}=await pool.query(`SELECT g.name,g.status,g.invitation_group,g.diet,g.accessibility,
+      g.rsvp_deadline::text AS "rsvpDeadline",s.couple_name AS "coupleName",
+      s.first_partner_name AS "firstPartnerName",s.second_partner_name AS "secondPartnerName",
+      t.name AS "spaceName",s.wedding_date::text AS "weddingDate"
+      FROM guests g CROSS JOIN settings s JOIN public.tenants t ON t.id=s.tenant_id
+      WHERE g.rsvp_token=$1 AND s.id=1`,[req.params.token]);
     if(!rows.length)return res.status(404).json({error:'Este convite não foi encontrado.'});
-    res.json(rows[0]);
+    const {invitation_group,...invitation}=rows[0];
+    const people=await pool.query('SELECT id,name,diet,accessibility,guest_type AS "guestType",age FROM guests WHERE invitation_group=$1 ORDER BY name,id',[invitation_group]);
+    res.json({...invitation,people:people.rows});
   }catch(error){next(error)}
 });
 app.patch('/api/rsvp/:token',rsvpLimiter,withRsvpTenant,async(req,res,next)=>{
-  const {status,diet='',accessibility='',plusOneName=''}=req.body;
+  const {status,diet='',accessibility='',plusOneName='',people}=req.body||{};
   if(!['confirmed','declined'].includes(status))return res.status(400).json({error:'Escolha se poderá comparecer.'});
+  if(typeof diet!=='string'||typeof accessibility!=='string'||diet.length>500||accessibility.length>2000)
+    return res.status(400).json({error:'Revise as observações do convite.'});
   try{
-    const result=await pool.query(`UPDATE guests SET status=$1,diet=$2,accessibility=$3,plus_one_name=$4,table_id=CASE WHEN $1='declined' THEN NULL ELSE table_id END WHERE rsvp_token=$5 RETURNING name,status`,[status,diet,accessibility,plusOneName,req.params.token]);
-    if(!result.rowCount)return res.status(404).json({error:'Este convite não foi encontrado.'});
-    res.json(result.rows[0]);
-  }catch(error){next(error)}
+    const guest=await saveRsvp(pool,req.params.token,{status,diet,accessibility,plusOneName,people});
+    if(!guest)return res.status(404).json({error:'Este convite não foi encontrado.'});
+    res.json(guest);
+  }catch(error){if(error.httpStatus)return res.status(error.httpStatus).json({error:error.message});next(error)}
 });
 
 app.patch('/api/payment-plans/:type/:id',async(req,res,next)=>{
@@ -925,7 +982,9 @@ app.delete('/api/documents/:id',async(req,res,next)=>{
   }catch(error){next(error)}
 });
 
+app.use('/api',createGuestRouter(pool,resources.guests.columns));
 for (const [name, config] of Object.entries(resources)) {
+  if(name==='guests')continue;
   app.post(`/api/${name}`, async (req,res,next) => {
     try {
       const entries=Object.entries(config.fields).filter(([key])=>key!=='rsvpToken'&&req.body[key]!==undefined);

@@ -1,5 +1,5 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
-import { randomUUID } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import { DEFAULT_PROFILES } from './profiles.js';
 import { seedChecklist } from './checklist-seed.js';
 
@@ -126,6 +126,79 @@ export async function migrateTenancy(db) {
         FOREIGN KEY (tenant_id,user_id) REFERENCES public.tenant_members(tenant_id,user_id) ON DELETE CASCADE`);
       await client.query('ALTER TABLE public.app_sessions ALTER COLUMN tenant_id SET NOT NULL');
       await client.query("INSERT INTO public.app_migrations (id) VALUES ('tenancy-v1')");
+    }
+    const organizersMigration=await client.query("SELECT 1 FROM public.app_migrations WHERE id='organizers-v1'");
+    if(!organizersMigration.rowCount){
+      await client.query(`
+        ALTER TABLE public.tenant_members ADD COLUMN IF NOT EXISTS organizer_type text NOT NULL DEFAULT 'staff'
+          CHECK (organizer_type IN ('couple','staff'));
+        ALTER TABLE public.tenant_invites ADD COLUMN IF NOT EXISTS organizer_type text NOT NULL DEFAULT 'staff'
+          CHECK (organizer_type IN ('couple','staff'));
+        ALTER TABLE public.settings ADD COLUMN IF NOT EXISTS first_partner_name text NOT NULL DEFAULT '',
+          ADD COLUMN IF NOT EXISTS second_partner_name text NOT NULL DEFAULT '',
+          ADD COLUMN IF NOT EXISTS first_partner_table_id bigint,
+          ADD COLUMN IF NOT EXISTS second_partner_table_id bigint;
+        ALTER TABLE public.settings ADD CONSTRAINT settings_first_partner_table_fk
+          FOREIGN KEY (tenant_id,first_partner_table_id) REFERENCES public.tables_plan(tenant_id,id)
+          ON DELETE SET NULL (first_partner_table_id);
+        ALTER TABLE public.settings ADD CONSTRAINT settings_second_partner_table_fk
+          FOREIGN KEY (tenant_id,second_partner_table_id) REFERENCES public.tables_plan(tenant_id,id)
+          ON DELETE SET NULL (second_partner_table_id);
+        UPDATE public.tenant_members SET organizer_type='couple' WHERE role='couple';
+        UPDATE public.tenant_invites SET organizer_type='couple' WHERE role='couple';
+      `);
+      const {rows:tenants}=await client.query('SELECT id FROM public.tenants');
+      for(const tenant of tenants)for(const profile of DEFAULT_PROFILES.filter(p=>['couple','staff'].includes(p.id))){
+        const nameTaken=await client.query('SELECT 1 FROM public.tenant_profiles WHERE tenant_id=$1 AND name=$2 AND id<>$3',
+          [tenant.id,profile.name,profile.id]);
+        const name=nameTaken.rowCount?profile.name+' ('+randomUUID()+')':profile.name;
+        await client.query(`INSERT INTO public.tenant_profiles (tenant_id,id,name,description,permissions)
+          VALUES ($1,$2,$3,$4,$5) ON CONFLICT (tenant_id,id) DO NOTHING`,
+        [tenant.id,profile.id,name,profile.description,profile.permissions]);
+      }
+      await client.query("INSERT INTO public.app_migrations (id) VALUES ('organizers-v1')");
+    }
+    const guestsMigration=await client.query("SELECT 1 FROM public.app_migrations WHERE id='individual-guests-v1'");
+    if(!guestsMigration.rowCount){
+      await client.query(`ALTER TABLE public.guests ADD COLUMN IF NOT EXISTS invitation_group uuid
+        NOT NULL DEFAULT gen_random_uuid()`);
+      // Preserve the original RSVP link and the seats already reserved for both people.
+      const {rows:companions}=await client.query(`SELECT id,tenant_id,invitation_group,plus_one_name,group_name,
+        status,table_id,rsvp_deadline FROM public.guests WHERE btrim(plus_one_name)<>''`);
+      for(const guest of companions){
+        await client.query(`INSERT INTO public.guests
+          (tenant_id,invitation_group,name,group_name,status,table_id,rsvp_deadline,rsvp_token)
+          VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
+        [guest.tenant_id,guest.invitation_group,guest.plus_one_name.trim(),guest.group_name,guest.status,
+          guest.status==='declined'?null:guest.table_id,guest.rsvp_deadline,randomBytes(24).toString('hex')]);
+      }
+      await client.query("UPDATE public.guests SET plus_one_name='' WHERE plus_one_name<>''");
+      await client.query("INSERT INTO public.app_migrations (id) VALUES ('individual-guests-v1')");
+    }
+    const invitationStatus=await client.query("SELECT 1 FROM public.app_migrations WHERE id='invitation-status-v1'");
+    if(!invitationStatus.rowCount){
+      // Conflicting individual answers require a new invitation-level response.
+      await client.query(`UPDATE public.guests g SET status='pending' FROM (
+        SELECT tenant_id,invitation_group FROM public.guests
+        GROUP BY tenant_id,invitation_group HAVING count(DISTINCT status)>1
+      ) mixed WHERE g.tenant_id=mixed.tenant_id AND g.invitation_group=mixed.invitation_group`);
+      await client.query("INSERT INTO public.app_migrations (id) VALUES ('invitation-status-v1')");
+    }
+    const childrenMigration=await client.query("SELECT 1 FROM public.app_migrations WHERE id='guest-children-v1'");
+    if(!childrenMigration.rowCount){
+      await client.query(`ALTER TABLE public.guests
+        ADD COLUMN IF NOT EXISTS guest_type text NOT NULL DEFAULT 'adult',
+        ADD COLUMN IF NOT EXISTS age integer,
+        ADD COLUMN IF NOT EXISTS buffet_included boolean;
+        ALTER TABLE public.guests ADD CONSTRAINT guests_type_age_check
+          CHECK (guest_type IN ('adult','child') AND (age IS NULL OR age BETWEEN 0 AND 120)
+            AND (guest_type<>'child' OR age IS NOT NULL))`);
+      await client.query("INSERT INTO public.app_migrations (id) VALUES ('guest-children-v1')");
+    }
+    const godparentMigration=await client.query("SELECT 1 FROM public.app_migrations WHERE id='guest-godparent-v1'");
+    if(!godparentMigration.rowCount){
+      await client.query(`ALTER TABLE public.guests ADD COLUMN IF NOT EXISTS is_godparent boolean NOT NULL DEFAULT false`);
+      await client.query("INSERT INTO public.app_migrations (id) VALUES ('guest-godparent-v1')");
     }
     for (const table of scopedTables) {
       await client.query(`ALTER TABLE public.${table} ENABLE ROW LEVEL SECURITY`);

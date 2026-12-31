@@ -1,4 +1,8 @@
 .users-page{display:grid;gap:20px}
+.sidebar{overflow-y:auto}
+.space-edit-button{display:inline-flex;align-items:center;gap:6px;justify-self:start;border:0;background:transparent;color:inherit;opacity:.85;padding:5px 0;font:500 11px "DM Sans",sans-serif;cursor:pointer;text-decoration:underline;text-underline-offset:3px}
+.space-edit-button:hover{opacity:1}
+.guest-seat span svg,.seated-list button svg{vertical-align:middle}
 .users-heading{display:flex;align-items:center;justify-content:space-between;gap:18px}
 .users-heading h1{font:600 33px "Playfair Display",serif;color:var(--ink);margin:0}
 .users-heading h1 em{font-style:italic;color:var(--rose)}

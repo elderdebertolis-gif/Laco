@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import { CalendarDays, Check, CheckCheck, ChevronRight, CircleHelp, ClipboardList, Heart, LayoutDashboard, ListChecks, LogOut, Menu, Plus, Search, Users, Wallet, Armchair, Store, X, Trash2, Utensils, CalendarClock, CircleDollarSign, Download, Printer, Clock3, FileText, GitBranch, UserRound, CreditCard } from 'lucide-react';
+import { CalendarDays, Check, CheckCheck, ChevronRight, CircleHelp, ClipboardList, Heart, LayoutDashboard, ListChecks, LogOut, Menu, Plus, Search, Users, Wallet, Armchair, Store, X, Trash2, Utensils, CalendarClock, CircleDollarSign, Download, Printer, Clock3, FileText, GitBranch, UserRound, CreditCard, Pencil } from 'lucide-react';
 import './app.css';
 import './agenda.css';
 import './finance.css';
@@ -9,8 +9,14 @@ import './readability.css';
 import './auth.css';
 import { AuthGate } from './auth.jsx';
 import { api } from './api.js';
-import { DecisionsPage, DocumentsPage, PaymentsPanel, RsvpPage, TimelinePage } from './planning.jsx';
+import { DecisionsPage, DocumentsPage, PaymentsPanel, TimelinePage } from './planning.jsx';
+import { RsvpPage } from './rsvp.jsx';
 import { UsersPage } from './users.jsx';
+import { SpaceEditor } from './space.jsx';
+import { SeatingPage } from './seating.jsx';
+import { GuestsTable } from './guests-table.jsx';
+import { GuestEditor } from './guest-editor.jsx';
+import { buffetSummary } from './guest-counts.js';
 import { PaymentPlanModal } from './finance-plan.jsx';
 import './finance-plan.css';
 import './responsive.css';
@@ -45,7 +51,9 @@ function App({onSignOut,signedInUser,onSwitchSpace}){
   const [data,setData]=useState(null),[view,setView]=useState('dashboard'),[modal,setModal]=useState(null),[toast,setToast]=useState(''),[error,setError]=useState(''),[busy,setBusy]=useState(false),[mobileMenu,setMobileMenu]=useState(false),[providerTask,setProviderTask]=useState(null),[providerPickerTask,setProviderPickerTask]=useState(null),[editingRecord,setEditingRecord]=useState(null);
   const [inviteFromTask,setInviteFromTask]=useState(false);
   const [taskSearch,setTaskSearch]=useState(''),[taskFilter,setTaskFilter]=useState('all'),[taskPhaseFilter,setTaskPhaseFilter]=useState('all'),[taskCategoryFilter,setTaskCategoryFilter]=useState('all'),[guestSearch,setGuestSearch]=useState(''),[guestFilter,setGuestFilter]=useState('all');
+  const [godparentsOnly,setGodparentsOnly]=useState(false);
   const [settingsEdit,setSettingsEdit]=useState(null);
+  const [spaceEdit,setSpaceEdit]=useState(false);
   const [mobileFilters,setMobileFilters]=useState(false);
   useEffect(()=>{
     if(!mobileMenu)return;
@@ -71,8 +79,11 @@ function App({onSignOut,signedInUser,onSwitchSpace}){
     if(await refresh())notify('Painéis atualizados');
   };
   const tasks=data?.tasks||[],guests=data?.guests||[],expenses=data?.expenses||[],vendors=data?.vendors||[],tables=data?.tables||[],timeline=data?.timeline||[],payments=data?.payments||[],documents=data?.documents||[],decisions=data?.decisions||[],settings=data?.settings||{};
+  const couple=data?.couple||{};
   const doneCount=tasks.filter(t=>t.done).length,taskPercent=tasks.length?Math.round(doneCount/tasks.length*100):0;
-  const confirmedCount=guests.filter(g=>g.status==='confirmed').reduce((sum,g)=>sum+(g.plusOneName?.trim()?2:1),0);
+  const confirmedCount=guests.filter(g=>g.status==='confirmed').length;
+  const buffet=buffetSummary(guests);
+  const invitations=[...new Map(guests.map(g=>[g.invitationGroup||g.id,g])).values()];
   const budgetVendors=vendors.filter(v=>v.status!=='Em negociação'||Number(v.paidAmount||0)>0);
   const vendorContracted=budgetVendors.reduce((sum,v)=>sum+Number(v.contractAmount||0),0);
   const vendorPaid=budgetVendors.reduce((sum,v)=>sum+Number(v.paidAmount||0),0);
@@ -91,14 +102,20 @@ function App({onSignOut,signedInUser,onSwitchSpace}){
   const orderedTaskGroups=taskPhases.map(phase=>({phase,tasks:filteredTasks.filter(t=>t.phase===phase)})).filter(group=>group.tasks.length);
   const downloadTasks=()=>{const rows=[['Tarefa','Categoria','Prazo','Data','Status','Essencial'],...tasks.map(t=>[t.title,t.category,t.phase,t.date||'',t.done?'Completa':'Pendente',t.essential?'Sim':'Não'])];const csv='\uFEFF'+rows.map(row=>row.map(value=>`"${String(value).replaceAll('"','""')}"`).join(';')).join('\r\n');const link=document.createElement('a');link.href=URL.createObjectURL(new Blob([csv],{type:'text/csv;charset=utf-8'}));link.download='agenda-de-tarefas.csv';link.click();URL.revokeObjectURL(link.href)};
   const nav=[['dashboard','Visão geral',LayoutDashboard],['tasks','Agenda de tarefas',ListChecks],['guests','Convidados',Users],['budget','Orçamento',Wallet],['tables','Mesas',Armchair],['timeline','Roteiro do dia',Clock3],['decisions','Decisões',GitBranch],['documents','Documentos',FileText]];
-  if(has('access.manage'))nav.push(['users','Usuários e perfis',Users]);
+  if(has('access.manage'))nav.push(['users','Organizadores',Users]);
   const add=(type)=>setModal(type);
-  const editRecord=(type,record)=>{setProviderTask(null);setEditingRecord({type,record});setModal(type)};
+  const editRecord=(type,record)=>{
+    setProviderTask(null);
+    setEditingRecord({type,record});setModal(type);
+  };
   const createProviderForTask=task=>{setEditingRecord(null);setProviderTask(task);setModal('vendor')};
   const saveModal=async(type,values)=>{
     const body={...values};
     if(type==='expense'){body.amount=Number(body.amount||0);body.paid=Number(body.paid||0)}
-    if(type==='guest')body.rsvpDeadline=body.rsvpDeadline||null;
+    if(type==='guest'){
+      body.rsvpDeadline=body.rsvpDeadline||null;
+      body.additionalIsGodparent=Boolean(body.additionalIsGodparent);
+    }
     if(type==='task')body.date=body.date||null;
     if(type==='payment'){const [targetType,targetId]=String(body.target||'').split(':');delete body.target;body[`${targetType}Id`]=Number(targetId);body.amount=Number(body.amount||0)}
     if(type==='timeline')body.vendorId=body.vendorId?Number(body.vendorId):null;
@@ -119,7 +136,7 @@ function App({onSignOut,signedInUser,onSwitchSpace}){
   const guardReadOnly=event=>{
     if(!viewAreas[view]||has(viewAreas[view]+'.write'))return;
     const button=event.target.closest('button');
-    if(button&&!button.closest('.agenda-filters,.agenda-actions,.document-download,.document-preview,.document-preview-dialog,.guest-copy-link,.task-budget-link,.decision-filters,.decision-filter-reset,.payment-filters,.payment-filter-reset,.task-action-link')){
+    if(button&&!button.closest('.agenda-filters,.agenda-actions,.document-download,.document-preview,.document-preview-dialog,.guest-copy-link,.task-budget-link,.decision-filters,.decision-filter-reset,.payment-filters,.payment-filter-reset,.task-action-link,.seating-interactive')){
       event.preventDefault();event.stopPropagation();
     }
   };
@@ -134,11 +151,12 @@ function App({onSignOut,signedInUser,onSwitchSpace}){
         {has('finance.read')&&<><p className="nav-label">PARCEIROS</p><button className={`nav-item ${view==='vendors'?'active':''}`} onClick={()=>go('vendors')}><Store size={17}/>Fornecedores</button></>}
       </nav>
       <div className="sidebar-tip"><span>✦</span><div><strong>Dica do dia</strong><p>Reserve os fornecedores mais disputados com antecedência.</p></div></div>
-      <div className="profile"><div className="avatar"><Heart size={15}/></div><div><strong>{signedInUser?.name||signedInUser?.email||'Seu casamento'}</strong><small>{signedInUser?.profileName||'Planejamento'}</small></div></div>
+      <div className="profile"><div className="avatar"><Heart size={15}/></div><div><strong>{signedInUser?.name||signedInUser?.email||'Seu casamento'}</strong><small>{signedInUser?.organizerType==='couple'?'Noivos':'Staff / organização'}</small></div></div>
       <div className="space-picker"><small>ESPAÇO DO CASAMENTO</small>
         {signedInUser?.spaces?.length>1?<select aria-label="Trocar espaço" value={signedInUser.tenantId} onChange={async e=>{try{await onSwitchSpace(e.target.value)}catch(reason){setError(reason.message)}}}>
           {signedInUser.spaces.map(space=><option key={space.id} value={space.id}>{space.name}</option>)}
         </select>:<strong>{signedInUser?.tenantName}</strong>}
+        {has('settings.write')&&<button className="space-edit-button" onClick={()=>{setSpaceEdit(true);setMobileMenu(false)}}><Pencil size={13}/>Editar espaço e noivos</button>}
       </div>
     </aside>
     {mobileMenu&&<button className="sidebar-scrim" onClick={()=>setMobileMenu(false)} aria-label="Fechar menu"/>}
@@ -181,9 +199,14 @@ function App({onSignOut,signedInUser,onSwitchSpace}){
 
         {view==='guests'&&<>
           <PageHead eyebrow="LISTA DE CONVIDADOS" title={<>Quem vai <em>celebrar?</em></>} subtitle="Acompanhe respostas, copie links de RSVP e organize as necessidades de cada pessoa." action="Adicionar convidado" onAction={()=>add('guest')}/>
-          <div className="mini-stats">{[['Convites',guests.length],['Pessoas confirmadas',confirmedCount],['Aguardando',guests.filter(g=>g.status==='pending').length],['Não irão',guests.filter(g=>g.status==='declined').length]].map(([label,n])=><div className="mini-stat" key={label}><strong>{n}</strong><span>{label}</span></div>)}</div>
-          <Toolbar search={guestSearch} setSearch={setGuestSearch} placeholder="Buscar convidado"><select value={guestFilter} onChange={e=>setGuestFilter(e.target.value)}><option value="all">Todos</option><option value="confirmed">Confirmados</option><option value="pending">Aguardando</option><option value="declined">Não irão</option></select></Toolbar>
-          <div className="table-wrap"><table><thead><tr><th>CONVIDADO</th><th>GRUPO E ACOMPANHANTE</th><th>CONFIRMAÇÃO</th><th>CONTATO</th><th>RESTRIÇÕES E ACESSIBILIDADE</th><th>LINK / AÇÕES</th></tr></thead><tbody>{guests.filter(g=>g.name.toLowerCase().includes(guestSearch.toLowerCase())&&(guestFilter==='all'||g.status===guestFilter)).map(g=><tr key={g.id}><td><div className="person"><div className="person-avatar">{g.name.split(' ').map(x=>x[0]).slice(0,2).join('')}</div><strong>{g.name}</strong></div></td><td>{g.group}{g.plusOneName&&<small className="guest-table-detail">+ {g.plusOneName}</small>}</td><td><button className={`status ${g.status}`} onClick={()=>changeGuest(g,{status:({pending:'confirmed',confirmed:'declined',declined:'pending'})[g.status],tableId:g.status==='confirmed'?null:g.tableId})}>{({confirmed:'Confirmado',pending:'Aguardando',declined:'Não irá'})[g.status]}</button>{g.rsvpDeadline&&<small className="guest-table-detail">Até {formatDate(g.rsvpDeadline)}</small>}</td><td>{g.phone||'—'}</td><td>{[g.diet&&g.diet!=='—'?g.diet:null,g.accessibility].filter(Boolean).join(' · ')||'—'}</td><td><div className="guest-row-actions"><button className="guest-copy-link" onClick={()=>navigator.clipboard.writeText(`${window.location.origin}/rsvp/${g.rsvpToken}`).then(()=>notify('Link de RSVP copiado')).catch(()=>notify('Não foi possível copiar o link'))}><ClipboardList size={14}/>Copiar RSVP</button><button className="icon-btn" onClick={()=>editRecord('guest',g)} aria-label={`Editar ${g.name}`}><UserRound size={15}/></button><button className="icon-btn danger" onClick={()=>remove('guests',g.id)} aria-label={`Excluir ${g.name}`}><Trash2 size={15}/></button></div></td></tr>)}</tbody></table>{guests.length===0&&<Empty>Adicione convidados para acompanhar as confirmações e gerar os links individuais de RSVP.</Empty>}</div>
+          <div className="guest-summary-grid">{[['Convites',invitations.length],['Pessoas confirmadas',confirmedCount],['Buffet confirmado',buffet.included],['Aguardando resposta',invitations.filter(g=>g.status==='pending').length]].map(([label,n])=><div className="mini-stat" key={label}><strong>{n}</strong><span>{label}</span></div>)}</div>
+          <p className="guest-count-note">{buffet.excluded} pessoas confirmadas fora do buffet · {invitations.filter(g=>g.status==='declined').length} convites recusados. Crianças de qualquer idade ocupam um lugar na mesa.</p>
+          <Toolbar search={guestSearch} setSearch={setGuestSearch} placeholder="Buscar convidado"><select aria-label="Filtrar confirmação" value={guestFilter} onChange={e=>setGuestFilter(e.target.value)}><option value="all">Todos</option><option value="confirmed">Confirmados</option><option value="pending">Aguardando</option><option value="declined">Não irão</option></select>
+            <label className="guest-filter-check"><input type="checkbox" checked={godparentsOnly} onChange={e=>setGodparentsOnly(e.target.checked)}/>Padrinhos</label></Toolbar>
+          <GuestsTable guests={guests} search={guestSearch} filter={guestFilter} godparentsOnly={godparentsOnly} canEdit={has('guests.write')}
+            onStatus={(g,status)=>changeGuest(g,{status})}
+            onEdit={g=>editRecord('guest',g)} onDelete={g=>remove('guests',g.id)}
+            notify={notify} formatDate={formatDate}/>
         </>}
 
         {view==='budget'&&<>
@@ -194,6 +217,9 @@ function App({onSignOut,signedInUser,onSwitchSpace}){
             <article className="budget-stat budget-stat-paid"><div className="budget-stat-top"><span>JÁ PAGO</span><i><CheckCheck size={17}/></i></div><strong>{money(paidTotal)}</strong><small>Pagamentos registrados</small></article>
             <article className="budget-stat balance-card"><div className="budget-stat-top"><span>FALTA PAGAR</span><i><CalendarClock size={17}/></i></div><strong>{money(dueTotal)}</strong><small>Saldo de contratos e despesas</small></article>
           </section>
+          {has('guests.read')&&<section className="guest-buffet-summary"><strong>Estimativa do buffet</strong>
+            <span>{buffet.included} convidados confirmados contam no buffet · {buffet.excluded} fora da contagem · {buffet.confirmed} lugares para convidados</span>
+          </section>}
           <section className="budget-usage"><div><strong><CircleDollarSign size={16}/> Uso do orçamento</strong><span>{money(contractedTotal)} de {money(settings.budget)}</span></div><div className="bar"><i style={{width:`${Math.min(100,contractedTotal/Math.max(1,Number(settings.budget))*100)}%`}}/></div><small>{money(Number(settings.budget)-contractedTotal)} disponíveis no limite definido</small></section>
           {has('finance.write')&&<div className="plan-toolbar"><button className="primary" onClick={()=>setPlanOpen(true)}><CreditCard size={16}/> Gerenciar parcelas</button></div>}
           <PaymentsPanel payments={payments} vendors={vendors} expenses={expenses} onAdd={()=>add('payment')} onPaid={payment=>mutate(`/payments/${payment.id}`,'PATCH',{paid:true})} onDelete={payment=>remove('payments',payment.id)}/>
@@ -217,15 +243,24 @@ function App({onSignOut,signedInUser,onSwitchSpace}){
         {view==='documents'&&<DocumentsPage documents={documents} vendors={vendors} tasks={tasks} expenses={expenses} refresh={refresh} notify={notify} canEdit={has('documents.write')} onDelete={doc=>remove('documents',doc.id)}/>}
         {view==='users'&&has('access.manage')&&<UsersPage currentUser={signedInUser} notify={notify} initialInvite={inviteFromTask}/>}
         {view==='decisions'&&<DecisionsPage decisions={decisions} vendors={vendors} mutate={mutate} remove={remove}/>}
-        {view==='tables'&&<><PageHead eyebrow="MAPA DO SALÃO" title={<>Organizador de <em>mesas</em></>} subtitle="Distribua os convidados confirmados pelo salão." action="Adicionar mesa" onAction={()=>add('table')}/><div className="seating-layout"><aside><h3>Convidados sem mesa</h3><p>Escolha uma mesa para acomodar cada pessoa confirmada.</p>{guests.filter(g=>g.status==='confirmed'&&!g.tableId).map(g=><div className="guest-seat" key={g.id}><span>{g.name}{g.plusOneName&&` + ${g.plusOneName}`}</span><select aria-label={`Mesa de ${g.name}`} disabled={!has('guests.write')} value="" onChange={e=>changeGuest(g,{tableId:Number(e.target.value)})}><option value="" disabled>Escolher mesa</option>{tables.map(t=>{const occupancy=guests.filter(x=>Number(x.tableId)===Number(t.id)).reduce((sum,x)=>sum+(x.status==='confirmed'&&x.plusOneName?2:1),0);return <option key={t.id} value={t.id} disabled={occupancy>=t.seats}>{t.name} ({occupancy}/{t.seats}){occupancy>=t.seats?' · cheia':''}</option>})}</select></div>)}{guests.filter(g=>g.status==='confirmed'&&!g.tableId).length===0&&<Empty>Todos estão acomodados.</Empty>}</aside><div className="floor">{tables.map(t=>{const placed=guests.filter(g=>Number(g.tableId)===Number(t.id));const occupancy=placed.reduce((sum,g)=>sum+(g.status==='confirmed'&&g.plusOneName?2:1),0);return <article className="table-card" key={t.id}><div><strong>{t.name}</strong><span>{occupancy} de {t.seats} lugares</span><div className="seated-list">{placed.map(g=><button key={g.id} title="Remover desta mesa" disabled={!has('guests.write')} onClick={()=>changeGuest(g,{tableId:null})}>{g.name.split(' ')[0]}{g.plusOneName?` + ${g.plusOneName.split(' ')[0]}`:''} ×</button>)}</div><button className="small-delete" onClick={()=>remove('tables',t.id)}>Excluir mesa</button></div></article>})}{!tables.length&&<Empty>Adicione mesas para começar a distribuir os convidados.</Empty>}</div></div></>}
+        {view==='tables'&&<SeatingPage guests={guests} tables={tables} couple={couple}
+          canSeat={has('tables.write')} canSeatGuest={has('guests.write')} canEditTables={has('tables.write')}
+          onSeatCouple={(slot,tableId)=>mutate('/couple-seating/'+slot,'PATCH',{tableId})}
+          onSeatGuest={(guest,tableId)=>changeGuest(guest,{tableId})} onAdd={()=>add('table')}
+          onDelete={id=>remove('tables',id)}/>}
 
         {view==='vendors'&&<><PageHead eyebrow="PARCEIROS" title={<>Meus <em>fornecedores</em></>} subtitle="Acompanhe contratos, condições de pagamento, parcelas e vínculos com as tarefas." action="Adicionar fornecedor" onAction={()=>{setProviderTask(null);setEditingRecord(null);add('vendor')}}/><div className="vendor-grid">{vendors.map((v,i)=><article className="vendor-card" key={v.id}><div className="vendor-icon">{['⌂','◉','✿','♫'][i%4]}</div><h3>{v.name}</h3><p>{v.category}</p><p>{v.contact||'Contato não informado'}</p><p className="vendor-task-count">{v.linkedTasks||0} tarefas vinculadas</p><div className="vendor-finances"><div><span>Contrato</span><strong>{money(v.contractAmount)}</strong></div><div><span>Pago</span><strong>{money(v.paidAmount)}</strong></div><div><span>Saldo</span><strong>{money(Math.max(0,Number(v.contractAmount||0)-Number(v.paidAmount||0)))}</strong></div></div><footer><button className={`status ${v.status!=='Em negociação'?'confirmed':'pending'}`} onClick={()=>mutate(`/vendors/${v.id}`,'PATCH',{status:v.status==='Em negociação'?'Contratado':'Em negociação'})}>{v.status}</button><button className="vendor-edit" onClick={()=>editRecord('vendor',v)}>Editar cadastro</button>{has('finance.write')&&<button className="vendor-edit" onClick={()=>setPlanOpen('vendor:'+v.id)}>Gerenciar parcelas</button>}<button className="icon-btn danger" onClick={()=>remove('vendors',v.id)} aria-label={`Excluir ${v.name}`}><Trash2 size={15}/></button></footer></article>)}{!vendors.length&&<Empty>Cadastre os fornecedores e locais que vocês estão considerando. Ao marcar como contratado, o valor entra automaticamente no orçamento.</Empty>}</div></>}
       </div>
       {busy&&data&&<div className="sync-indicator">Sincronizando…</div>}
     </main>
     {planOpen&&<PaymentPlanModal vendors={vendors} expenses={expenses} payments={payments} initialTarget={typeof planOpen==='string'?planOpen:''} close={()=>setPlanOpen(false)} onSaved={async()=>{await refresh();setPlanOpen(false);notify('Parcelas salvas')}}/>}
-    {modal&&<Modal type={modal} settings={settings} vendors={vendors} expenses={expenses} initialValues={editingRecord?.type===modal?editingRecord.record:providerTask?{category:providerTask.providerCategory}:undefined} close={()=>{setModal(null);setProviderTask(null);setProviderPickerTask(null);setEditingRecord(null)}} submit={saveModal}/>}
+    {modal==='guest'&&<GuestEditor record={editingRecord?.type==='guest'?editingRecord.record:undefined}
+      onClose={()=>{setModal(null);setEditingRecord(null)}} onSave={values=>saveModal('guest',values)}/>}
+    {modal&&modal!=='guest'&&<Modal type={modal} settings={settings} vendors={vendors} expenses={expenses}
+      initialValues={editingRecord?.type===modal?editingRecord.record:providerTask?{category:providerTask.providerCategory}:undefined}
+      close={()=>{setModal(null);setProviderTask(null);setProviderPickerTask(null);setEditingRecord(null)}} submit={saveModal}/>}
     {settingsEdit&&<Modal type={settingsEdit} settings={settings} vendors={vendors} expenses={expenses} close={()=>setSettingsEdit(null)} submit={async(_type,values)=>mutate('/settings','PATCH',{[settingsEdit==='date'?'weddingDate':'budget']:settingsEdit==='date'?values.weddingDate:Number(values.budget)})}/>}
+    {spaceEdit&&<SpaceEditor spaceName={signedInUser?.tenantName} couple={couple} onClose={()=>setSpaceEdit(false)} onSaved={async()=>{window.dispatchEvent(new Event('laco:profile-updated'));await refresh();notify('Espaço atualizado')}}/>}
     <div className={`toast ${toast?'show':''}`}>{toast}</div>
   </div>;
 }
@@ -237,7 +272,7 @@ function Empty({children}){return <div className="empty">{children}</div>}
 
 function Modal({type,settings={},vendors=[],expenses=[],initialValues={},close,submit}){
   const vendorOptions=vendors.map(v=>[String(v.id),v.name]),expenseOptions=expenses.filter(e=>Number(e.amount||0)>Number(e.paid||0)).map(e=>[`expense:${e.id}`,`${e.name} · falta ${money(Number(e.amount)-Number(e.paid))}`]),payableVendorOptions=vendors.filter(v=>Number(v.contractAmount||0)>Number(v.paidAmount||0)).map(v=>[`vendor:${v.id}`,`${v.name} · falta ${money(Number(v.contractAmount)-Number(v.paidAmount))}`]);
-  const configs={task:{eyebrow:'AGENDA',title:initialValues.id?'Editar tarefa':'Nova tarefa',fields:[['title','Nome da tarefa','text'],['date','Prazo','date',today()],['phase','Período','select',taskPhases],['category','Categoria','select',taskCategories],['providerCategory','Fornecedor ou local relacionado','select',[['','Sem vínculo'],...providerCategories]],['assignedTo','Responsável','text'],['notes','Instruções e observações','textarea']]},guest:{eyebrow:'CONVIDADOS',title:initialValues.id?'Editar convidado':'Adicionar convidado',fields:[['name','Nome completo','text'],['group','Grupo','select',['Família da noiva','Família do noivo','Amigos','Trabalho','Outros']],['status','Confirmação','select',[['pending','Aguardando'],['confirmed','Confirmado'],['declined','Não irá']]],['phone','Telefone ou contato','tel'],['plusOneName','Nome do acompanhante','text'],['rsvpDeadline','Prazo para confirmar','date'],['diet','Restrição alimentar','text','—'],['accessibility','Acessibilidade e observações','textarea']]},expense:{eyebrow:'ORÇAMENTO',title:initialValues.id?'Editar despesa':'Nova despesa',fields:[['name','Descrição','text'],['category','Categoria','select',budgetCategories],['amount','Valor total (R$)','number','0'],['paid','Valor já pago (R$)','number','0']]},vendor:{eyebrow:'FORNECEDORES E LOCAIS',title:initialValues.id?'Editar fornecedor':'Cadastrar fornecedor ou local',fields:[['name','Nome do fornecedor ou local','text'],['category','Categoria','select',providerCategories],['contact','Contato','text'],['status','Situa\u00e7\u00e3o','select',['Em negocia\u00e7\u00e3o','Contratado','Finalizado']]]},payment:{eyebrow:'ORÇAMENTO',title:'Agendar pagamento',fields:[['target','Contrato ou despesa','select',[['','Selecione uma conta'],...payableVendorOptions,...expenseOptions]],['amount','Valor da parcela (R$)','number','0'],['dueDate','Data de vencimento','date',today()],['description','Descrição da parcela','text']]},timeline:{eyebrow:'ROTEIRO DO DIA',title:initialValues.id?'Editar etapa':'Adicionar etapa',fields:[['time','Horário','time'],['title','O que vai acontecer?','text'],['location','Local','text'],['assignedTo','Responsável','text'],['vendorId','Fornecedor relacionado','select',[['','Sem fornecedor'],...vendorOptions]],['notes','Detalhes','textarea']]},table:{eyebrow:'MAPA DO SALÃO',title:'Adicionar mesa',fields:[['name','Nome da mesa','text'],['seats','Quantidade de lugares','number','8']]},date:{eyebrow:'DATA DO EVENTO',title:'Data do casamento',fields:[['weddingDate','Data','date',String(settings.weddingDate||'').slice(0,10)]]},budget:{eyebrow:'ORÇAMENTO',title:'Limite de orçamento',fields:[['budget','Orçamento total (R$)','number',settings.budget??0]]}};
+  const configs={task:{eyebrow:'AGENDA',title:initialValues.id?'Editar tarefa':'Nova tarefa',fields:[['title','Nome da tarefa','text'],['date','Prazo','date',today()],['phase','Período','select',taskPhases],['category','Categoria','select',taskCategories],['providerCategory','Fornecedor ou local relacionado','select',[['','Sem vínculo'],...providerCategories]],['assignedTo','Responsável','text'],['notes','Instruções e observações','textarea']]},expense:{eyebrow:'ORÇAMENTO',title:initialValues.id?'Editar despesa':'Nova despesa',fields:[['name','Descrição','text'],['category','Categoria','select',budgetCategories],['amount','Valor total (R$)','number','0'],['paid','Valor já pago (R$)','number','0']]},vendor:{eyebrow:'FORNECEDORES E LOCAIS',title:initialValues.id?'Editar fornecedor':'Cadastrar fornecedor ou local',fields:[['name','Nome do fornecedor ou local','text'],['category','Categoria','select',providerCategories],['contact','Contato','text'],['status','Situa\u00e7\u00e3o','select',['Em negocia\u00e7\u00e3o','Contratado','Finalizado']]]},payment:{eyebrow:'ORÇAMENTO',title:'Agendar pagamento',fields:[['target','Contrato ou despesa','select',[['','Selecione uma conta'],...payableVendorOptions,...expenseOptions]],['amount','Valor da parcela (R$)','number','0'],['dueDate','Data de vencimento','date',today()],['description','Descrição da parcela','text']]},timeline:{eyebrow:'ROTEIRO DO DIA',title:initialValues.id?'Editar etapa':'Adicionar etapa',fields:[['time','Horário','time'],['title','O que vai acontecer?','text'],['location','Local','text'],['assignedTo','Responsável','text'],['vendorId','Fornecedor relacionado','select',[['','Sem fornecedor'],...vendorOptions]],['notes','Detalhes','textarea']]},table:{eyebrow:'MAPA DO SALÃO',title:'Adicionar mesa',fields:[['name','Nome da mesa','text'],['seats','Quantidade de lugares','number','8']]},date:{eyebrow:'DATA DO EVENTO',title:'Data do casamento',fields:[['weddingDate','Data','date',String(settings.weddingDate||'').slice(0,10)]]},budget:{eyebrow:'ORÇAMENTO',title:'Limite de orçamento',fields:[['budget','Orçamento total (R$)','number',settings.budget??0]]}};
   const config=configs[type];
   if(type==='payment'){config.fields[0][3]=[['','Selecione uma conta'],...payableVendorOptions,...expenseOptions]}
   return <div className="modal-backdrop" onMouseDown={e=>{if(e.target===e.currentTarget)close()}}>
